@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与网页背景 #03050c 一致 -->
+    <color name="window_bg">#03050C</color>
+</resources>
