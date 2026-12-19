@@ -514,8 +514,8 @@
         // 自适应线长：0 速 = 24px 把手；v = vRef → 70px；sqrt 压缩（慢速也看得清，快速不被拉爆）
         // 线长比例 LAB.vscale 可多次 ×/÷1.25 叠加
         var hsl = Math.max(0.1, Math.min(50, LAB.vscale || 1));
-        // 箭头只表示方向：线长固定 = 70px × 线长比例（不再随速度变化）
-        var hlen = 70 * hsl;
+        // 线长随速度：0 速 = 24px 把手；v = 参考速度 → 70px（× 线长比例）；√ 压缩（慢速也看得清，快速不被拉爆）
+        var hlen = 24 + 46 * hsl * Math.sqrt(Math.min(vmag0 / vRef0, 400));
         var hux = hvlen > 1e-9 ? hvx1 / hvlen : 1, huy = hvlen > 1e-9 ? -hvy2 / hvlen : 0;
         // 不要超出屏幕：沿方向限制到画布内（留 14px 边）
         var tEdge = 1e9;
@@ -537,7 +537,7 @@
         ctx.beginPath(); ctx.arc(velH.x, velH.y, 6, 0, 6.2832); ctx.fillStyle = '#ffd27a'; ctx.fill();
         ctx.strokeStyle = '#1a1508'; ctx.lineWidth = 1.5; ctx.stroke();
         ctx.fillStyle = 'rgba(255,228,180,.95)'; ctx.font = '11px "Microsoft YaHei",sans-serif';
-        var ltxt = '速度 ' + vmag0.toFixed(4) + ' AU/天 · 拖圆点只改方向 · 点速度框后滚轮改大小' + (hClamped ? ' · 已到屏幕边' : '') + ' · 线长比例 ×' + hsl.toFixed(2);
+        var ltxt = '速度 ' + vmag0.toFixed(4) + ' AU/天 · 拖圆点 = 方向 + 拉伸变速 · 点速度框后滚轮也可调' + (hClamped ? ' · 已到屏幕边' : '') + ' · 线长比例 ×' + hsl.toFixed(2);
         var ltx = Math.min(W - 40, Math.max(20, velH.x + 10) ); if (velH.x > W - 420) ltx = Math.max(8, velH.x - 400);
         ctx.fillText(ltxt, ltx, velH.y - 9);
       }
@@ -1068,7 +1068,7 @@
       if (velH && Math.hypot(mx - velH.x, my - velH.y) <= 13) {
         var _sb = LAB.bodies[LAB.sel];
         drag = { vel: true, bx: velH.bx, by: velH.by, speed: _sb ? Math.hypot(_sb.vx, _sb.vy, _sb.vz) : 0, wasPlaying: LAB.playing };
-        LAB.playing = false; LAB.msg = '拖动箭头圆点 → 只改方向（|v| 不变；点速度框后滚轮改大小）';
+        LAB.playing = false; LAB.msg = '拖动箭头圆点 → 改方向 + 拉伸变速（实时）· 点速度框后滚轮也可调';
         cv.style.cursor = 'grabbing'; cv.setPointerCapture(e.pointerId); draw(); return;
       }
       var hit = hitBody(mx, my);
@@ -1098,17 +1098,30 @@
         var vb2 = LAB.bodies[LAB.sel]; if (!vb2) return;
         var ddx = mxV - drag.bx, ddy = myV - drag.by, dlen = Math.hypot(ddx, ddy);
         if (dlen < 1e-9) return;
-        var spd = drag.speed; if (!(spd > 1e-9)) spd = 0.0172;   // 0 速：给个参考速度，之后可滚轮改
         var uxr = ddx / dlen, uyr = ddy / dlen;
+        var vsl = Math.max(0.1, Math.min(50, LAB.vscale || 1));
+        var vRef2 = velocityRef();
+        // 屏幕内允许的最大线长（与 draw 的夹紧一致）
+        var tE = 1e9;
+        if (uxr > 1e-9) tE = Math.min(tE, (W - 14 - drag.bx) / uxr);
+        if (uxr < -1e-9) tE = Math.min(tE, (14 - drag.bx) / uxr);
+        if (uyr > 1e-9) tE = Math.min(tE, (H - 14 - drag.by) / uyr);
+        if (uyr < -1e-9) tE = Math.min(tE, (14 - drag.by) / uyr);
+        var eff = Math.min(dlen, Math.max(10, tE));
+        // 反解：len = 24 + 46·比例·√(|v|/vRef) → |v| = vRef·((len−24)/(46·比例))²
+        var spd = eff <= 24 ? 0 : vRef2 * Math.pow((eff - 24) / (46 * vsl), 2);
         var cywv = Math.cos(LAB.yaw), sywv = Math.sin(LAB.yaw), cpv = Math.cos(LAB.pitch), spv = Math.sin(LAB.pitch);
-        var a1 = uxr * spd, b2v = -uyr * spd;
-        vb2.vx = a1 * cywv + b2v * sywv * cpv;
-        vb2.vy = -a1 * sywv + b2v * cywv * cpv;
-        vb2.vz = -b2v * spv;
-        if (LAB.dim === 2) vb2.vz = 0;
+        if (spd <= 0) { vb2.vx = 0; vb2.vy = 0; vb2.vz = 0; }
+        else {
+          var a1 = uxr * spd, b2v = -uyr * spd;
+          vb2.vx = a1 * cywv + b2v * sywv * cpv;
+          vb2.vy = -a1 * sywv + b2v * cywv * cpv;
+          vb2.vz = -b2v * spv;
+          if (LAB.dim === 2) vb2.vz = 0;
+        }
         vb2.trail = [];
         LAB.E0 = energy(LAB.bodies, LAB.G);
-        LAB.msg = vb2.n + ' 方向已改（|v|=' + spd.toFixed(5) + ' AU/天 不变 · 滚轮可改速度）';
+        LAB.msg = vb2.n + ' 方向/速度 → vx=' + vb2.vx.toFixed(5) + ' vy=' + vb2.vy.toFixed(5) + ' vz=' + vb2.vz.toFixed(5) + '（|v|=' + spd.toFixed(5) + ' AU/天）';
         refreshLive(); updateInfo(); draw();
         return;
       }
