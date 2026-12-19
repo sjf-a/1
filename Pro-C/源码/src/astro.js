@@ -208,6 +208,7 @@ function rotationMatrix(name, jd) {
   var r = ROT[name], d = jd - J2000;
   var T = d / 36525;
   if (name === 'moon') return moonFrame(jd);
+  if (!r) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];   // 418 颗小卫星没有 ROT 条目：不转（灰球贴图，无所谓）
   // 地球的极轴随岁差移动（IAU 给出 α0、δ0 的世纪变化率），其余天体忽略
   return bodyFrame(r[0] + (r[4] || 0) * T, r[1] + (r[5] || 0) * T, r[2] + r[3] * d);
 }
