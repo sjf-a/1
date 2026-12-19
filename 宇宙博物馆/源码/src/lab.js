@@ -297,6 +297,28 @@
     if (key === 'custom') { ['lab-vx', 'lab-vy', 'lab-vz', 'lab-x', 'lab-y', 'lab-z'].forEach(function (id) { var el = document.getElementById(id); if (el) el.value = '0'; }); predCache.key = ''; }
     var gcb = document.getElementById('lab-galv'); if (gcb) gcb.checked = false;
     view = null;
+    saveSnap();
+  }
+
+  // -------- 回退：回到模拟开始时的状态（t = 0，保留全部天体数据）--------
+  function snapBodies() {
+    return LAB.bodies.map(function (q) {
+      return { n: q.n, model: q.model, m: q.m, baseM: q.baseM, r: q.r, x: q.x, y: q.y, z: q.z, vx: q.vx, vy: q.vy, vz: q.vz, c: q.c, trail: [] };
+    });
+  }
+  function saveSnap() {
+    LAB.snap = { bodies: snapBodies(), t: LAB.t, E0: LAB.E0, merges: LAB.merges, sel: LAB.sel, track: LAB.track };
+  }
+  function rewindLab() {
+    if (!LAB.snap) return;
+    LAB.bodies = LAB.snap.bodies.map(function (q) { var o = {}; for (var k in q) o[k] = q[k]; o.trail = []; return o; });
+    LAB.t = 0; LAB.E0 = LAB.snap.E0; LAB.merges = 0;
+    LAB.playing = false;
+    if (LAB.sel >= LAB.bodies.length) LAB.sel = -1;
+    if (LAB.track >= LAB.bodies.length) LAB.track = -1;
+    LAB.msg = '回退到模拟开始（t = 0）· 天体数据保留';
+    predCache.key = '';
+    syncUI(); draw();
   }
 
   // -------- 轨道参数（相对最大质量天体，3D） --------
@@ -612,6 +634,7 @@
       }
       updateInfo();
     }
+    if (!LAB.playing && LAB.t === 0) saveSnap();
     draw();
   }
 
@@ -708,7 +731,7 @@
                    : '已取消绕银河公转速度（−y 方向抵消）';
       view = null; computeView(); syncUI(); draw();
     });
-    document.getElementById('lab-play').addEventListener('click', function () { LAB.playing = !LAB.playing; syncUI(); });
+    document.getElementById('lab-play').addEventListener('click', function () { if (!LAB.playing && LAB.t === 0) saveSnap(); LAB.playing = !LAB.playing; syncUI(); });
     document.getElementById('lab-reset').addEventListener('click', function () { initPreset(LAB.key); syncUI(); draw(); });
     document.getElementById('lab-speed').addEventListener('input', function () { LAB.speed = +this.value; updateInfo(); });
 
@@ -830,6 +853,8 @@
       LAB.msg = '按 a=' + a + ' AU, e=' + e + ', i=' + incd + '°：r_p=' + rp.toFixed(3) + ' AU, v_p=' + v.toFixed(5) + ' AU/天（' + (dir > 0 ? '顺行' : '逆行') + '，沿轨道）';
       draw();
     }
+    var rwBtn = document.getElementById('lab-rewind');
+    if (rwBtn) rwBtn.addEventListener('click', rewindLab);
     var orbBtn = document.getElementById('lab-orbit');
     if (orbBtn) orbBtn.addEventListener('click', orbitFromAE);
     function orbitApplySelected() {
