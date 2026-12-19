@@ -799,7 +799,8 @@
           var j4b = bi * 4, gx = arr2[j4b], gy = arr2[j4b + 1], gz = arr2[j4b + 2], gm = arr2[j4b + 3];
           var gd = Math.sqrt(gx * gx + gy * gy + gz * gz);
           var gl = (Math.atan2(gy, gx) * 180 / Math.PI + 360) % 360, gb = Math.asin(gz / (gd || 1)) * 180 / Math.PI;
-          GAL.sel = -1; GAL.focusName = 'Gaia 抽样 #' + (bi + 1); drawSky3D();
+          GAL.sx0 = gx; GAL.sy0 = gy; GAL.sz0 = gz; GAL.szoom = Math.max(GAL.szoom, 30);
+          GAL.sel = -1; GAL.focusName = 'Gaia 抽样 #' + (bi + 1); drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
           var hh = '<div class="ge-type">恒星 · Gaia DR3 抽样</div><h3>编号 #' + (bi + 1) + '</h3>';
           hh += '<div class="ge-desc" style="color:#8fa5c8">暂无词条 · 编号 <b style="color:#cfe0f5">Gaia 抽样 #' + (bi + 1) + '</b></div>';
           hh += '<table><tr><td>距离</td><td>≈ ' + (gd * 1000).toFixed(0) + ' pc（' + (gd * 3261.6).toFixed(0) + ' 光年）</td></tr>';
