@@ -465,10 +465,10 @@
     if (mm === 60) { mm = 0; dd++; }
     return sg + dd + '° ' + (mm < 10 ? '0' : '') + mm + '′';
   }
-  function openEntry(di) {
+  function openEntry(di, doFocus) {
     var o = DSO2[di]; if (!o) return;
     GAL.sel = di; GAL.selGaia = -1; GAL.focusName = o.n;
-    if (GAL.dso3 && GAL.dso3[di]) { var q3 = GAL.dso3[di]; GAL.sx0 = q3.x; GAL.sy0 = q3.y; GAL.sz0 = q3.z; GAL.szoom = Math.max(GAL.szoom, 30); }
+    if (doFocus && GAL.dso3 && GAL.dso3[di]) { var q3 = GAL.dso3[di]; GAL.sx0 = q3.x; GAL.sy0 = q3.y; GAL.sz0 = q3.z; GAL.szoom = Math.max(GAL.szoom, 30); }
     drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
     var key = o.n.split(' ')[0], info = DESCS[key] || {};
     var g = toGal(o.ra, o.dec);
@@ -578,10 +578,10 @@
     return out;
   }
 
-  function openStarEntry(si) {
+  function openStarEntry(si, doFocus) {
     var o = STARSN[si]; if (!o) return;
     GAL.sel = -(si + 1); GAL.selGaia = -1; GAL.focusName = (o.zh ? o.zh + ' ' : '') + o.n;
-    GAL.sx0 = o.x; GAL.sy0 = o.y; GAL.sz0 = o.z; GAL.szoom = Math.max(GAL.szoom, 40);
+    if (doFocus) { GAL.sx0 = o.x; GAL.sy0 = o.y; GAL.sz0 = o.z; GAL.szoom = Math.max(GAL.szoom, 40); }
     drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
     var h = '';
     h += '<div class="ge-type">恒星 · ' + (CON_ZH[o.con] || (o.con ? o.con + '座' : '')) + '</div>';
@@ -622,7 +622,7 @@
     document.getElementById('gal-speed').addEventListener('input', function () { GAL.speed = +this.value; });
     document.addEventListener('keydown', function (e) {
       if (!GAL.open) return;
-      var focused = (GAL.sx0 || GAL.sy0 || GAL.sz0 || GAL.sel !== -1 || GAL.szoom !== 1);
+      var focused = (GAL.sx0 || GAL.sy0 || GAL.sz0 || GAL.sel !== -1 || GAL.selGaia >= 0 || GAL.szoom !== 1);
       if (e.key === 'Escape' || e.key === 'Backspace') {
         if (focused) { homeSky(); e.preventDefault(); return; }
         if (e.key === 'Escape') closeGal();
@@ -693,7 +693,7 @@
       }
       return out;
     }
-    function selectDSO(di) { if (di < 0) openStarEntry(-di - 1); else openEntry(di); }
+    function selectDSO(di) { if (di < 0) openStarEntry(-di - 1, true); else openEntry(di, true); }
     function showResults() {
       if (!gs || !gres) return;
       var q = gs.value.trim();
@@ -776,56 +776,72 @@
       }
     });
     cv1.addEventListener('mouseleave', function () { var tip = document.getElementById('gal-tip'); if (tip) tip.style.display = 'none'; });
-    cv1.addEventListener('click', function (e) {
-      if (GAL.suppressClick) { GAL.suppressClick = false; return; }
-      var r = cv1.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-      var best = -1, bd = 12;
+    function nearestObj(mx, my) {
+      var best = -1, bd = 12, bsi = -1;
       for (var i = 0; i < markers.length; i++) {
         var d = Math.hypot(markers[i].x - mx, markers[i].y - my);
         if (d < bd) { bd = d; best = i; }
       }
-      var bsi = -1;
       for (var i2 = 0; i2 < starMk.length; i2++) {
         var dsm2 = Math.hypot(starMk[i2].x - mx, starMk[i2].y - my);
         if (dsm2 < bd) { bd = dsm2; best = -1; bsi = starMk[i2].si; }
       }
-      if (bsi >= 0) { openStarEntry(bsi); return; }
-      if (best >= 0) { openEntry(markers[best].idx); return; }
-      // 任意 Gaia 星：找最近的一颗 → 显示编号
-      if (SX3) {
-        var arr2 = SX3.arr, n2 = SX3.n, sc2 = Math.min(W1, H1) * 0.42 / 3.2 * GAL.szoom;
-        var cyw2 = Math.cos(GAL.syaw), syw2 = Math.sin(GAL.syaw), cp2 = Math.cos(GAL.spitch), sp2 = Math.sin(GAL.spitch);
-        var cxa = W1 / 2, cya = H1 / 2, bi = -1, bdd = 12;
-        for (var q = 0; q < n2; q++) {
-          var j4q = q * 4;
-          var wq = arr2[j4q] - GAL.sx0, vq = arr2[j4q + 1] - GAL.sy0, uq = arr2[j4q + 2] - GAL.sz0;
-          var a1q = wq * cyw2 - vq * syw2, b1q = wq * syw2 + vq * cyw2;
-          var b2q = b1q * cp2 - uq * sp2;
-          var pxq = cxa + a1q * sc2, pyq = cya - b2q * sc2;
-          if (pxq < mx - 12 || pxq > mx + 12 || pyq < my - 12 || pyq > my + 12) continue;
-          var dq = Math.hypot(pxq - mx, pyq - my);
-          if (dq < bdd) { bdd = dq; bi = q; }
-        }
-        if (bi >= 0) {
-          var j4b = bi * 4, gx = arr2[j4b], gy = arr2[j4b + 1], gz = arr2[j4b + 2], gm = arr2[j4b + 3];
-          var gd = Math.sqrt(gx * gx + gy * gy + gz * gz);
-          var gl = (Math.atan2(gy, gx) * 180 / Math.PI + 360) % 360, gb = Math.asin(gz / (gd || 1)) * 180 / Math.PI;
-          GAL.sx0 = gx; GAL.sy0 = gy; GAL.sz0 = gz; GAL.szoom = Math.max(GAL.szoom, 30);
-          GAL.sel = -1; GAL.selGaia = bi; GAL.focusName = 'Gaia 抽样 #' + (bi + 1); drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
-          var hh = '<div class="ge-type">恒星 · Gaia DR3 抽样</div><h3>编号 #' + (bi + 1) + '</h3>';
-          hh += '<div class="ge-desc" style="color:#8fa5c8">暂无词条 · 编号 <b style="color:#cfe0f5">Gaia 抽样 #' + (bi + 1) + '</b></div>';
-          hh += '<table><tr><td>距离</td><td>≈ ' + (gd * 1000).toFixed(0) + ' pc（' + (gd * 3261.6).toFixed(0) + ' 光年）</td></tr>';
-          hh += '<tr><td>视星等</td><td>' + gm.toFixed(2) + '</td></tr>';
-          hh += '<tr><td>银道</td><td>l = ' + gl.toFixed(2) + '° · b = ' + gb.toFixed(2) + '°</td></tr>';
-          hh += '<tr><td>3D 坐标</td><td>x ' + gx.toFixed(3) + ' · y ' + gy.toFixed(3) + ' · z ' + gz.toFixed(3) + ' kpc</td></tr>';
-          hh += '<tr><td>数据</td><td>Gaia DR3 均匀抽样 1000 万颗（0.55%）</td></tr></table>';
-          var elb = document.getElementById('galentry-body'); if (elb) elb.innerHTML = hh;
-          var boxb = document.getElementById('galentry'); if (boxb) boxb.hidden = false;
-          return;
-        }
+      if (bsi >= 0) return { k: 'star', si: bsi };
+      if (best >= 0) return { k: 'dso', di: markers[best].idx };
+      return null;
+    }
+    function findGaiaAt(mx, my) {
+      if (!SX3) return -1;
+      var arr2 = SX3.arr, n2 = SX3.n, sc2 = Math.min(W1, H1) * 0.42 / 3.2 * GAL.szoom;
+      var cyw2 = Math.cos(GAL.syaw), syw2 = Math.sin(GAL.syaw), cp2 = Math.cos(GAL.spitch), sp2 = Math.sin(GAL.spitch);
+      var cxa = W1 / 2, cya = H1 / 2, bi = -1, bdd = 12;
+      for (var q = 0; q < n2; q++) {
+        var j4q = q * 4;
+        var wq = arr2[j4q] - GAL.sx0, vq = arr2[j4q + 1] - GAL.sy0, uq = arr2[j4q + 2] - GAL.sz0;
+        var a1q = wq * cyw2 - vq * syw2, b1q = wq * syw2 + vq * cyw2;
+        var b2q = b1q * cp2 - uq * sp2;
+        var pxq = cxa + a1q * sc2, pyq = cya - b2q * sc2;
+        if (pxq < mx - 12 || pxq > mx + 12 || pyq < my - 12 || pyq > my + 12) continue;
+        var dq = Math.hypot(pxq - mx, pyq - my);
+        if (dq < bdd) { bdd = dq; bi = q; }
       }
+      return bi;
+    }
+    function showGaiaStar(bi, doFocus) {
+      var arr2 = SX3.arr;
+      var j4b = bi * 4, gx = arr2[j4b], gy = arr2[j4b + 1], gz = arr2[j4b + 2], gm = arr2[j4b + 3];
+      var gd = Math.sqrt(gx * gx + gy * gy + gz * gz);
+      var gl = (Math.atan2(gy, gx) * 180 / Math.PI + 360) % 360, gb = Math.asin(gz / (gd || 1)) * 180 / Math.PI;
+      if (doFocus) { GAL.sx0 = gx; GAL.sy0 = gy; GAL.sz0 = gz; GAL.szoom = Math.max(GAL.szoom, 30); }
+      GAL.sel = -1; GAL.selGaia = bi; GAL.focusName = 'Gaia 抽样 #' + (bi + 1); drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
+      var hh = '<div class="ge-type">恒星 · Gaia DR3 抽样</div><h3>编号 #' + (bi + 1) + '</h3>';
+      hh += '<div class="ge-desc" style="color:#8fa5c8">暂无词条 · 编号 <b style="color:#cfe0f5">Gaia 抽样 #' + (bi + 1) + '</b></div>';
+      hh += '<table><tr><td>距离</td><td>≈ ' + (gd * 1000).toFixed(0) + ' pc（' + (gd * 3261.6).toFixed(0) + ' 光年）</td></tr>';
+      hh += '<tr><td>视星等</td><td>' + gm.toFixed(2) + '</td></tr>';
+      hh += '<tr><td>银道</td><td>l = ' + gl.toFixed(2) + '° · b = ' + gb.toFixed(2) + '°</td></tr>';
+      hh += '<tr><td>3D 坐标</td><td>x ' + gx.toFixed(3) + ' · y ' + gy.toFixed(3) + ' · z ' + gz.toFixed(3) + ' kpc</td></tr>';
+      hh += '<tr><td>数据</td><td>Gaia DR3 均匀抽样 1000 万颗（0.55%）</td></tr></table>';
+      var elb = document.getElementById('galentry-body'); if (elb) elb.innerHTML = hh;
+      var boxb = document.getElementById('galentry'); if (boxb) boxb.hidden = false;
+    }
+    // 单击 = 选中（词条 + 选中框，视角不动）；双击 = 聚焦（居中 + 放大）
+    cv1.addEventListener('click', function (e) {
+      if (GAL.suppressClick) { GAL.suppressClick = false; return; }
+      var r = cv1.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var hit = nearestObj(mx, my);
+      if (hit) { if (hit.k === 'star') openStarEntry(hit.si, false); else openEntry(hit.di, false); return; }
+      var bi = findGaiaAt(mx, my);
+      if (bi >= 0) { showGaiaStar(bi, false); return; }
       var b = document.getElementById('galentry'); if (b) b.hidden = true; GAL.sel = -1; GAL.selGaia = -1; drawSky3D();
     });
+    cv1.addEventListener('dblclick', function (e) {
+      var r = cv1.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var hit = nearestObj(mx, my);
+      if (hit) { if (hit.k === 'star') openStarEntry(hit.si, true); else openEntry(hit.di, true); return; }
+      var bi = findGaiaAt(mx, my);
+      if (bi >= 0) showGaiaStar(bi, true);
+    });
+
     var gex = document.getElementById('galentry-x');
     if (gex) gex.addEventListener('click', function () { var b = document.getElementById('galentry'); if (b) b.hidden = true; GAL.sel = -1; GAL.selGaia = -1; drawSky3D(); });
   }
