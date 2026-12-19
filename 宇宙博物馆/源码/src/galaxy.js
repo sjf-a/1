@@ -521,7 +521,32 @@
     var x = 1.4388e7 / (lam * T);
     return 1 / (Math.pow(lam, 5) * (Math.exp(Math.min(700, x)) - 1));
   }
-  function specBlock(cls, Tk, spc) {
+  function specColor(w) {
+    if (w >= 380 && w <= 780) return wl2rgb(w);
+    if (w < 380) return '76,52,150';
+    return '120,32,26';
+  }
+  function xpBlock(cls, Tk, xp) {
+    var info = SPCLS[cls] || ['恒星', '', '恒星光谱'];
+    var Wd = 360, n = xp.flux.length, i;
+    var bars = '', pts = [], mx = 0;
+    for (i = 0; i < n; i++) {
+      var w0 = 336 + 2 * i;
+      bars += '<rect x="' + (i * Wd / n).toFixed(1) + '" y="62" width="' + (Wd / n + 0.4).toFixed(1) + '" height="14" fill="rgb(' + specColor(w0) + ')" opacity=".8"/>';
+      if (xp.flux[i] > mx) mx = xp.flux[i];
+    }
+    for (i = 0; i < n; i++) pts.push((i * Wd / (n - 1)).toFixed(1) + ',' + (56 - 48 * xp.flux[i] / mx).toFixed(1));
+    var out = '<div class="ge-spec"><div class="ge-spechead">光谱词条 · ' + info[0] + ' · 实测 Gaia DR3 XP 光谱</div>';
+    out += '<svg class="ge-specsvg" viewBox="0 0 360 84" preserveAspectRatio="none">' + bars + '<polyline fill="none" stroke="#eaf3ff" stroke-width="1.4" points="' + pts.join(' ') + '"/></svg>';
+    out += '<div class="ge-specwk"><span>336 nm</span><span>Gaia XP 平均光谱 · 343 点 · 每 2 nm</span><span>1020 nm</span></div>';
+    out += '<div class="ge-desc"><b>' + info[0] + '</b>：' + info[2] + '。上方为 Gaia DR3/SP 实测 BP/RP 平均光谱（按峰值归一化，336–1020 nm）。' + (Tk ? '有效温度 ≈ ' + Tk + ' K。' : '') + '</div>';
+    out += '<div class="ge-links">资料：<a href="https://en.wikipedia.org/wiki/Stellar_classification" target="_blank" rel="noopener">Wikipedia · 恒星光谱分类 ↗</a> · <a href="https://www.cosmos.esa.int/web/gaia/dr3-xp-spectra" target="_blank" rel="noopener">Gaia DR3 XP 光谱 ↗</a></div>';
+    out += '<div style="font-size:11px;color:#7f95b8">实测光谱：Gaia DR3/SP XPSD 数据库（343 点 8-bit 采样，336 + 2i nm）· 视星等 G ' + (xp.mag !== undefined ? (+xp.mag).toFixed(2) : '—') + '</div>';
+    out += '</div>';
+    return out;
+  }
+  function specBlock(cls, Tk, spc, xp) {
+    if (xp && xp.flux && xp.flux.length) return xpBlock(cls, Tk, xp);
     var info = SPCLS[cls] || ['恒星', '', '恒星光谱'];
     var Wd = 360, n = 72, i;
     var bars = '', pts = [], mx = 0, vals = [];
@@ -569,7 +594,7 @@
     else h += '<div class="ge-desc" style="color:#8fa5c8">暂无词条 · 编号 <b style="color:#cfe0f5">' + o.n + '</b></div>';
     h += '<div class="ge-links">资料：<a href="' + o.wiki + '" target="_blank" rel="noopener">Wikipedia ↗</a> · <a href="' + o.simbad + '" target="_blank" rel="noopener">SIMBAD ↗</a></div>';
     if (o.img) h += '<div style="font-size:11px;color:#7f95b8">图像：CDS hips2fits · DSS2 color（640×640）</div>';
-    h += specBlock(cls, Tk, spc);
+    h += specBlock(cls, Tk, spc, (window.STARXP && STARXP[o.n]) || null);
     var el = document.getElementById('galentry-body'); if (el) el.innerHTML = h;
     var box = document.getElementById('galentry'); if (box) box.hidden = false;
   }

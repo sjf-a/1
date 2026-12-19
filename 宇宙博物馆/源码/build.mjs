@@ -41,6 +41,7 @@ put('DSO2', 'window.DSO2=' + read('prodata/dso2.json') + ';');
 put('DSOIMG', 'window.DSOIMG=' + read('prodata/dsoimg.json') + ';');
 put('STARSN', 'window.STARSN=' + read('prodata/stars_named.json') + ';');
 put('STARSPEC', 'window.STARSPEC=' + read('prodata/star_spectra.json') + ';');
+put('STARXP', 'window.STARXP=' + read('prodata/star_xp.json') + ';');
 put('GALAXY', read('src/galaxy.js'));
 
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
