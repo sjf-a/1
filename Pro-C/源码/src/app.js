@@ -1174,7 +1174,7 @@ function drawFrame() {
   for (id in B) {
     b = B[id]; p = S.pos[id];
     if (!p || (b.comet && !S.show.comets) || (isEarth && id === 'earth')) continue;
-    if (isSky && b.minorMoon) continue;   // 星图里不显示 418 颗小卫星（只留 21 颗主要卫星 + 行星等）
+    if ((isSky || S.view === 'earth') && b.minorMoon) continue;   // 星图 / 从地球看：不显示 418 颗小卫星（只留 21 颗主要卫星 + 行星等）
     pr = project(p);
     if (!pr) continue;
     var rad = displayRadius(id), rpx = rad * pr.k;
