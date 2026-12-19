@@ -237,7 +237,7 @@
     for (i = 0; i < LAB.bodies.length; i++) {
       if (i === LAB.sel) continue;
       var v = Math.hypot(LAB.bodies[i].vx, LAB.bodies[i].vy, LAB.bodies[i].vz);
-      if (v > 1e-12) vs.push(v);
+      if (v > 1e-6) vs.push(v);
     }
     if (!vs.length) return 0.0172;
     vs.sort(function (a, b) { return a - b; });
@@ -514,7 +514,8 @@
         // 自适应线长：0 速 = 24px 把手；v = vRef → 70px；sqrt 压缩（慢速也看得清，快速不被拉爆）
         // 线长比例 LAB.vscale 可多次 ×/÷1.25 叠加
         var hsl = Math.max(0.1, Math.min(50, LAB.vscale || 1));
-        var hlen = 24 + 46 * hsl * Math.sqrt(Math.min(vmag0 / vRef0, 400));
+        // 箭头只表示方向：线长固定 = 70px × 线长比例（不再随速度变化）
+        var hlen = 70 * hsl;
         var hux = hvlen > 1e-9 ? hvx1 / hvlen : 1, huy = hvlen > 1e-9 ? -hvy2 / hvlen : 0;
         // 不要超出屏幕：沿方向限制到画布内（留 14px 边）
         var tEdge = 1e9;
@@ -526,17 +527,17 @@
         if (hClamped) hlen = Math.max(10, tEdge);
         var hsx = hux * hlen, hsy = huy * hlen;
         velH = { x: hp[0] + hsx, y: hp[1] + hsy, bx: hp[0], by: hp[1], len: hlen, vref: vRef0, vmag: vmag0, clamped: hClamped };
-        ctx.strokeStyle = 'rgba(255,214,120,.95)'; ctx.lineWidth = 2.2;
+        ctx.strokeStyle = 'rgba(255,214,120,.95)'; ctx.lineWidth = 1.3;
         ctx.beginPath(); ctx.moveTo(hp[0], hp[1]); ctx.lineTo(velH.x, velH.y); ctx.stroke();
         var ux2 = hsx / hlen, uy2 = hsy / hlen;
         ctx.fillStyle = 'rgba(255,214,120,.95)';
-        ctx.beginPath(); ctx.moveTo(velH.x + ux2 * 7, velH.y + uy2 * 7);
-        ctx.lineTo(velH.x - ux2 * 7 - uy2 * 4, velH.y - uy2 * 7 + ux2 * 4);
-        ctx.lineTo(velH.x - ux2 * 7 + uy2 * 4, velH.y - uy2 * 7 - ux2 * 4); ctx.closePath(); ctx.fill();
-        ctx.beginPath(); ctx.arc(velH.x, velH.y, 7, 0, 6.2832); ctx.fillStyle = '#ffd27a'; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(velH.x + ux2 * 5.5, velH.y + uy2 * 5.5);
+        ctx.lineTo(velH.x - ux2 * 5.5 - uy2 * 3, velH.y - uy2 * 5.5 + ux2 * 3);
+        ctx.lineTo(velH.x - ux2 * 5.5 + uy2 * 3, velH.y - uy2 * 5.5 - ux2 * 3); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.arc(velH.x, velH.y, 6, 0, 6.2832); ctx.fillStyle = '#ffd27a'; ctx.fill();
         ctx.strokeStyle = '#1a1508'; ctx.lineWidth = 1.5; ctx.stroke();
         ctx.fillStyle = 'rgba(255,228,180,.95)'; ctx.font = '11px "Microsoft YaHei",sans-serif';
-        var ltxt = '速度 ' + vmag0.toFixed(4) + ' AU/天 · 线长 ' + Math.round(hlen) + 'px' + (hClamped ? '（已到屏幕边）' : '') + ' · 比例 ×' + hsl.toFixed(2) + ' · 拖圆点改方向/大小';
+        var ltxt = '速度 ' + vmag0.toFixed(4) + ' AU/天 · 拖圆点只改方向 · 点速度框后滚轮改大小' + (hClamped ? ' · 已到屏幕边' : '') + ' · 线长比例 ×' + hsl.toFixed(2);
         var ltx = Math.min(W - 40, Math.max(20, velH.x + 10) ); if (velH.x > W - 420) ltx = Math.max(8, velH.x - 400);
         ctx.fillText(ltxt, ltx, velH.y - 9);
       }
@@ -661,6 +662,7 @@
         if (tr.length > 3000) tr.shift();
       }
       updateInfo();
+      refreshLive();
     }
     if (!LAB.playing && LAB.t === 0) saveSnap();
     draw();
@@ -687,6 +689,7 @@
         '<div class="labmline">质量 <input class="labm" data-i="' + i + '" value="' + massText(b.m) + '"> <span class="labunit">' + MASS_UNITS[LAB.munit].n + '</span></div>' +
         '<div class="labmline">x <input class="labx" data-i="' + i + '" value="' + b.x.toFixed(4) + '"> y <input class="laby" data-i="' + i + '" value="' + b.y.toFixed(4) + '"> z <input class="labz" data-i="' + i + '" value="' + b.z.toFixed(4) + '"> AU</div>' +
         '<div class="labmline">vx <input class="labvx" data-i="' + i + '" value="' + b.vx.toFixed(5) + '"> vy <input class="labvy" data-i="' + i + '" value="' + b.vy.toFixed(5) + '"> vz <input class="labvz" data-i="' + i + '" value="' + b.vz.toFixed(5) + '"> AU/天</div>' +
+        '<div class="labmline">速度 |v| <input class="labv" data-i="' + i + '" value="' + Math.hypot(b.vx, b.vy, b.vz).toFixed(5) + '"> AU/天 <span style="color:#8fa5c8;font-size:10px">点此框后滚轮 ±5%</span></div>' +
         '<div class="labmline labrho">R = ' + (b.r * AU_KM).toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' km · ρ = ' + (densityKg(b) / 1000).toPrecision(4) + ' g/cm³</div>';
     }
     box.innerHTML = h;
@@ -697,6 +700,10 @@
       for (var t = 0; t < LAB.bodies.length; t++) oh += '<option value="' + t + '">' + LAB.bodies[t].n + '</option>';
       ts.innerHTML = oh; ts.value = String(LAB.track);
     }
+    refreshLive();
+  }
+
+  function renderOrbits() {
     var ob = document.getElementById('lab-orbits');
     if (ob && !LAB.bodies.length) ob.innerHTML = '<div class="note">空白系统 · 完全自由：用「添加天体」加入第一颗（恒星 / 行星 / 黑洞 / 自定义）</div>';
     if (ob && LAB.bodies.length) {
@@ -719,6 +726,27 @@
       ob.innerHTML = hh || '<div class="note">（相对最大质量天体计算：a、e、i、T、近/远点）</div>';
     }
   }
+
+  // 实时刷新：输入框数值（不重建列表 → 不影响输入与焦点）+ 轨道参数
+  function refreshLive() {
+    var ae = document.activeElement;
+    var ins = document.querySelectorAll('#lab-bodies input[data-i]');
+    for (var k = 0; k < ins.length; k++) {
+      var el = ins[k]; if (el === ae) continue;
+      var i = +el.getAttribute('data-i'); var b = LAB.bodies[i]; if (!b) continue;
+      var cl = el.classList;
+      if (cl.contains('labx')) el.value = b.x.toFixed(4);
+      else if (cl.contains('laby')) el.value = b.y.toFixed(4);
+      else if (cl.contains('labz')) el.value = b.z.toFixed(4);
+      else if (cl.contains('labvx')) el.value = b.vx.toFixed(5);
+      else if (cl.contains('labvy')) el.value = b.vy.toFixed(5);
+      else if (cl.contains('labvz')) el.value = b.vz.toFixed(5);
+      else if (cl.contains('labv')) el.value = Math.hypot(b.vx, b.vy, b.vz).toFixed(5);
+      else if (cl.contains('labm')) el.value = massText(b.m);
+    }
+    if (document.getElementById('lab-orbits')) renderOrbits();
+  }
+
 
   function syncUI() {
     var gw = document.getElementById('lab-galv-wrap'); if (gw) gw.style.display = LAB.key === 'solar-system' ? 'block' : 'none';
@@ -779,6 +807,7 @@
       else if (el.classList.contains('labvx')) { if (isFinite(v)) b.vx = v; }
       else if (el.classList.contains('labvy')) { if (isFinite(v)) b.vy = v; }
       else if (el.classList.contains('labvz')) { if (isFinite(v)) b.vz = v; }
+      else if (el.classList.contains('labv')) { if (isFinite(v) && v >= 0) { var cs = Math.hypot(b.vx, b.vy, b.vz); if (cs < 1e-12) { b.vx = v; b.vy = 0; b.vz = 0; } else { b.vx *= v / cs; b.vy *= v / cs; b.vz *= v / cs; } b.trail = []; } }
       LAB.E0 = energy(LAB.bodies, LAB.G);
       syncUI(); draw();
     });
@@ -918,6 +947,29 @@
     if (vsUp) vsUp.addEventListener('click', function () { LAB.vscale = Math.min(50, Math.round((LAB.vscale || 1) * 1.25 * 100) / 100); vsShow(); draw(); });
     if (vsDown) vsDown.addEventListener('click', function () { LAB.vscale = Math.max(0.1, Math.round((LAB.vscale || 1) / 1.25 * 100) / 100); vsShow(); draw(); });
     vsShow();
+    // 点中速度数据框（vx / vy / vz / 速度 |v|）后：滚轮 ±5% 调速度大小（方向不变，不重建列表 → 焦点保留）
+    document.addEventListener('wheel', function (e) {
+      if (!LAB.open) return;
+      var ae = document.activeElement;
+      if (!ae || !ae.classList || !ae.closest || !ae.closest('#labpage')) return;
+      if (!(ae.classList.contains('labv') || ae.classList.contains('labvx') || ae.classList.contains('labvy') || ae.classList.contains('labvz'))) return;
+      var i = +ae.getAttribute('data-i'); var b = LAB.bodies[i]; if (!b) return;
+      e.preventDefault();
+      var sp = Math.hypot(b.vx, b.vy, b.vz);
+      var f = e.deltaY < 0 ? 1.05 : 1 / 1.05;
+      if (sp < 1e-12) { if (f > 1) { b.vx = 0.0172; b.vy = 0; b.vz = 0; sp = 0.0172; } }
+      else { b.vx *= f; b.vy *= f; b.vz *= f; sp *= f; }
+      b.trail = [];
+      LAB.E0 = energy(LAB.bodies, LAB.G);
+      // 先更新焦点框本身（refreshLive 会跳过 activeElement），再全量刷新其它字段 + 轨道参数
+      if (ae.classList.contains('labv')) ae.value = sp.toFixed(5);
+      else if (ae.classList.contains('labvx')) ae.value = b.vx.toFixed(5);
+      else if (ae.classList.contains('labvy')) ae.value = b.vy.toFixed(5);
+      else if (ae.classList.contains('labvz')) ae.value = b.vz.toFixed(5);
+      refreshLive();
+      LAB.msg = b.n + ' 速度 → ' + sp.toFixed(5) + ' AU/天（滚轮 ±5%/格，方向不变）';
+      updateInfo(); draw();
+    }, { passive: false });
     window.__labGetPred = getPrediction; window.__labVelH = function () { return velH; };
     ['lab-a', 'lab-e', 'lab-i', 'lab-dir'].forEach(function (id) {
       var el = document.getElementById(id);
@@ -933,11 +985,46 @@
       if (LAB.dim === 2) { z = 0; vz = 0; }
       var mm = LAB.pendingM;
       if (!isFinite(mm) || mm <= 0) { alert('质量要 > 0'); return; }
+      // ---- 防重叠：候选位置与已有天体太近 → 绕中心天体错开 45° 直到空位 ----
+      var shifted = false;
+      if (LAB.bodies.length) {
+        var pi = 0; for (var k = 1; k < LAB.bodies.length; k++) if (LAB.bodies[k].m > LAB.bodies[pi].m) pi = k;
+        var pcx = LAB.bodies[pi].x, pcy = LAB.bodies[pi].y;
+        var sep = 0.05;
+        var overlapAt = function (xx, yy, zz) {
+          for (var q = 0; q < LAB.bodies.length; q++) {
+            var ob = LAB.bodies[q];
+            if (Math.hypot(ob.x - xx, ob.y - yy, ob.z - zz) < Math.max(sep, ob.r + M.r)) return true;
+          }
+          return false;
+        };
+        if (overlapAt(x, y, z)) {
+          var rr0 = Math.hypot(x - pcx, y - pcy); if (!(rr0 > 1e-9)) rr0 = 2;
+          var th0 = Math.atan2(y - pcy, x - pcx);
+          for (var t = 1; t <= 24; t++) {
+            var th1 = th0 + t * Math.PI / 4;
+            var nx = pcx + rr0 * Math.cos(th1), ny = pcy + rr0 * Math.sin(th1);
+            if (!overlapAt(nx, ny, z)) { x = nx; y = ny; shifted = true; break; }
+          }
+        }
+      }
       var label = M.n + ' ' + (LAB.bodies.length + 1);
       LAB.bodies.push({ n: label, model: mv, m: mm, baseM: mm, r: M.r, x: x, y: y, z: z, vx: vx, vy: vy, vz: vz, c: M.c, trail: [] });
       LAB.sel = LAB.bodies.length - 1;
       LAB.E0 = energy(LAB.bodies, LAB.G);
-      if (LAB.key === 'custom' && LAB.bodies.length === 1) { var xi = document.getElementById('lab-x'); if (xi) xi.value = '2'; }
+      // 自定义预设：下一颗默认 = 同一半径、方位 +45°（反复点「添加」自动错开角度）
+      var xi = document.getElementById('lab-x'), yi = document.getElementById('lab-y');
+      if (LAB.key === 'custom' && xi && yi) {
+        if (LAB.bodies.length === 1) { xi.value = '2'; yi.value = '0'; }
+        else {
+          var pc = LAB.bodies[0]; for (var kk = 1; kk < LAB.bodies.length; kk++) if (LAB.bodies[kk].m > pc.m) pc = LAB.bodies[kk];
+          var lr = Math.hypot(x - pc.x, y - pc.y) || 2;
+          var nth = Math.atan2(y - pc.y, x - pc.x) + Math.PI / 4;
+          xi.value = (pc.x + lr * Math.cos(nth)).toFixed(2);
+          yi.value = (pc.y + lr * Math.sin(nth)).toFixed(2);
+        }
+      }
+      LAB.msg = '已添加 ' + label + ' @ (' + x.toFixed(2) + ', ' + y.toFixed(2) + ')' + (shifted ? '（位置重叠 → 已错开角度）' : '') + (LAB.key === 'custom' && xi ? ' · 下一颗默认 (' + xi.value + ', ' + yi.value + ')' : '');
       syncUI(); draw();
     }
 
@@ -979,8 +1066,9 @@
       var r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
       if (e.button === 2 || e.shiftKey) { drag = { pan: true, x: e.clientX, y: e.clientY, px: LAB.panx, py: LAB.pany }; cv.setPointerCapture(e.pointerId); return; }
       if (velH && Math.hypot(mx - velH.x, my - velH.y) <= 13) {
-        drag = { vel: true, bx: velH.bx, by: velH.by, wasPlaying: LAB.playing };
-        LAB.playing = false; LAB.msg = '拖动速度把手 → 自由改方向 / 大小（实时预测轨道）';
+        var _sb = LAB.bodies[LAB.sel];
+        drag = { vel: true, bx: velH.bx, by: velH.by, speed: _sb ? Math.hypot(_sb.vx, _sb.vy, _sb.vz) : 0, wasPlaying: LAB.playing };
+        LAB.playing = false; LAB.msg = '拖动箭头圆点 → 只改方向（|v| 不变；点速度框后滚轮改大小）';
         cv.style.cursor = 'grabbing'; cv.setPointerCapture(e.pointerId); draw(); return;
       }
       var hit = hitBody(mx, my);
@@ -1009,23 +1097,19 @@
         var rV = cv.getBoundingClientRect(), mxV = e.clientX - rV.left, myV = e.clientY - rV.top;
         var vb2 = LAB.bodies[LAB.sel]; if (!vb2) return;
         var ddx = mxV - drag.bx, ddy = myV - drag.by, dlen = Math.hypot(ddx, ddy);
-        var vRef2 = velocityRef();
-        // 反解自适应线长：<=24px → 0；否则 |v| = vRef * ((len-24)/46)^2
-        var vsl = Math.max(0.1, Math.min(50, LAB.vscale || 1));
-        var sp2 = dlen <= 24 ? 0 : vRef2 * Math.pow((Math.min(dlen, 24 + 46 * vsl * 30) - 24) / (46 * vsl), 2);
+        if (dlen < 1e-9) return;
+        var spd = drag.speed; if (!(spd > 1e-9)) spd = 0.0172;   // 0 速：给个参考速度，之后可滚轮改
+        var uxr = ddx / dlen, uyr = ddy / dlen;
         var cywv = Math.cos(LAB.yaw), sywv = Math.sin(LAB.yaw), cpv = Math.cos(LAB.pitch), spv = Math.sin(LAB.pitch);
-        if (sp2 <= 0 || dlen < 1e-9) { vb2.vx = 0; vb2.vy = 0; vb2.vz = 0; }
-        else {
-          var uxr = ddx / dlen, uyr = ddy / dlen, a1 = uxr * sp2, b2v = -uyr * sp2;
-          vb2.vx = a1 * cywv + b2v * sywv * cpv;
-          vb2.vy = -a1 * sywv + b2v * cywv * cpv;
-          vb2.vz = -b2v * spv;
-          if (LAB.dim === 2) vb2.vz = 0;
-        }
+        var a1 = uxr * spd, b2v = -uyr * spd;
+        vb2.vx = a1 * cywv + b2v * sywv * cpv;
+        vb2.vy = -a1 * sywv + b2v * cywv * cpv;
+        vb2.vz = -b2v * spv;
+        if (LAB.dim === 2) vb2.vz = 0;
         vb2.trail = [];
         LAB.E0 = energy(LAB.bodies, LAB.G);
-        LAB.msg = vb2.n + ' 速度 → vx=' + vb2.vx.toFixed(5) + ' vy=' + vb2.vy.toFixed(5) + ' vz=' + vb2.vz.toFixed(5) + ' AU/天（|v|=' + Math.hypot(vb2.vx, vb2.vy, vb2.vz).toFixed(5) + '）';
-        draw(); updateInfo();
+        LAB.msg = vb2.n + ' 方向已改（|v|=' + spd.toFixed(5) + ' AU/天 不变 · 滚轮可改速度）';
+        refreshLive(); updateInfo(); draw();
         return;
       }
       if (drag.pan) { LAB.panx = drag.px + e.clientX - drag.x; LAB.pany = drag.py + e.clientY - drag.y; return; }
@@ -1046,6 +1130,7 @@
         b.z += (dys * sp) / sc;
         b.trail = [];
         LAB.msg = '拖动 ' + b.n + ' → x=' + b.x.toFixed(3) + ' y=' + b.y.toFixed(3) + ' z=' + b.z.toFixed(3) + ' AU';
+        refreshLive();
         return;
       }
     });
