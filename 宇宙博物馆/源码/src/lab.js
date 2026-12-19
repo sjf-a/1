@@ -1063,6 +1063,8 @@
       e.preventDefault();
     });
     cv.addEventListener('pointerdown', function (e) {
+      // 点击画布开始拖动前：把焦点从输入框移开（否则 refreshLive 会跳过 activeElement → 坐标框不更新）
+      if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
       var r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
       if (e.button === 2 || e.shiftKey) { drag = { pan: true, x: e.clientX, y: e.clientY, px: LAB.panx, py: LAB.pany }; cv.setPointerCapture(e.pointerId); return; }
       if (velH && Math.hypot(mx - velH.x, my - velH.y) <= 13) {
