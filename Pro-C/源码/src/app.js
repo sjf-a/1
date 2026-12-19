@@ -1174,6 +1174,7 @@ function drawFrame() {
   for (id in B) {
     b = B[id]; p = S.pos[id];
     if (!p || (b.comet && !S.show.comets) || (isEarth && id === 'earth')) continue;
+    if (isSky && b.minorMoon) continue;   // 星图里不显示 418 颗小卫星（只留 21 颗主要卫星 + 行星等）
     pr = project(p);
     if (!pr) continue;
     var rad = displayRadius(id), rpx = rad * pr.k;
@@ -1367,7 +1368,7 @@ function drawOverlay(list, orbits, dark) {
 
   /* ===== C：常见地球轨道类型（LEO / MEO / GEO / GTO / Molniya / Tundra / SSO） ===== */
   if (S.show.eorbits && S.view !== 'sky' && S.view !== 'earth' && S.pos.earth) {
-    var orot = A.rotationMatrix('earth', S.jd), obs = A.equatorBasis(orot), oe = S.pos.earth;
+    var orot = A.rotationMatrix('earth', S.jd), obsb = A.equatorBasis(orot), oe = S.pos.earth;
     var ORE = 6371 / A.AU_KM, oprE = project(oe), oerpx = oprE ? ORE * oprE.k : 0;
     c.save();
     if (oerpx < 0.9) {
@@ -1392,9 +1393,9 @@ function drawOverlay(list, orbits, dark) {
         for (var ot = 0; ot <= oN; ot++) {
           var onu = ot / oN * Math.PI * 2, orr = oa * (1 - oecc * oecc) / (1 + oecc * Math.cos(onu));
           var ox = orr * Math.cos(onu), oy = orr * Math.sin(onu) * oci, oz = orr * Math.sin(onu) * osi;
-          var owx = oe[0] + ox * obs[0] + oy * obs[3] + oz * obs[6];
-          var owy = oe[1] + ox * obs[1] + oy * obs[4] + oz * obs[7];
-          var owz = oe[2] + ox * obs[2] + oy * obs[5] + oz * obs[8];
+          var owx = oe[0] + ox * obsb[0] + oy * obsb[3] + oz * obsb[6];
+          var owy = oe[1] + ox * obsb[1] + oy * obsb[4] + oz * obsb[7];
+          var owz = oe[2] + ox * obsb[2] + oy * obsb[5] + oz * obsb[8];
           var opl = project([owx, owy, owz]);
           if (!opl) continue;
           if (ofirst) { c.moveTo(opl.x, opl.y); ofirst = false; } else c.lineTo(opl.x, opl.y);
