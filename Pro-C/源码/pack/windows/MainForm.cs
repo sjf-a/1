@@ -437,7 +437,14 @@ namespace SolarSimulator
 
         private static string PageUrl()
         {
-            return "https://" + VirtualHost + "/" + Uri.EscapeDataString(PageFileName);
+            string u = "https://" + VirtualHost + "/" + Uri.EscapeDataString(PageFileName);
+            try
+            {
+                string f = PagePath();
+                if (File.Exists(f)) u += "?v=" + File.GetLastWriteTimeUtc(f).Ticks.ToString();
+            }
+            catch { }
+            return u;
         }
 
         private Icon LoadAppIcon()
