@@ -11,7 +11,9 @@ let html = read('src/index.html');
 const sky = JSON.parse(read('assets/sky.json'));
 const dso = JSON.parse(read('assets/dso.json'));
 
-const texDir = path.join(root, 'assets', 'tex');
+// assets/tex 只是贴图文件名清单（实体在 prodata/tex）。仓库源码不含 assets/tex → 自动回退到 prodata/tex
+const texDir = fs.existsSync(path.join(root, 'assets', 'tex')) ? path.join(root, 'assets', 'tex') : path.join(root, 'prodata', 'tex');
+if (!fs.existsSync(texDir)) throw new Error('找不到贴图目录：assets/tex 或 prodata/tex');
 const assets = {};
 for (const f of fs.readdirSync(texDir).sort()) {
   const ext = path.extname(f);

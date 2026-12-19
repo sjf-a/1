@@ -81,10 +81,13 @@
    │                        galaxy.js, lab.js, tzdata.js, starmap.js）
    ├─ build.mjs             node build.mjs → dist/太阳系模拟器.html（单文件）
    ├─ pack/windows/         WebView2 外壳（MainForm.cs / build.ps1 / selftest.ps1 / app.manifest）
-   ├─ prodata/              贴图、Gaia 3D、词条图、chron.json、stars_named.json、star_spectra.json …
-   │                        （不含 gaia3d.bin 160 MB —— 在 Release 的 zip / 安装包里）
+   ├─ prodata/              贴图、Gaia 3D、词条图、chron.json、stars_named.json、star_spectra.json、star_xp.json …
+   │                        （不含 gaia3d.bin 160 MB / gaia_sample.bin —— 在 Release 的 zip / 安装包里）
+   ├─ assets/               dso.json · sky.json
    └─ cdata/                全量 895,910 编号小行星数据（32 MB）
 ```
+
+> ⚠ **源码里缺哪些文件、怎么补齐 → 见 [`源码/README.md`](源码/README.md)**（gaia3d.bin 160 MB 没进 git；`assets/tex` 用 prodata/tex 代替）
 
 ## 重新构建
 
