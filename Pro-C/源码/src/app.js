@@ -1477,6 +1477,7 @@ function drawOverlay(list, orbits, dark) {
   if (S.view === 'sky') {
     for (id in B) {
       b = B[id];
+      if (b.minorMoon) continue;   // 星图小圆点也不画 418 颗小卫星
       if (!S.pos[id] || id === 'sun' || id === 'moon' || (b.comet && !S.show.comets)) continue;
       if (S.show.horizon && altAzOf([S.pos[id][0] - cam.pos[0], S.pos[id][1] - cam.pos[1], S.pos[id][2] - cam.pos[2]]).alt < 0) continue;
       pr = project(S.pos[id]);
