@@ -1136,6 +1136,7 @@ function orbitList() {       // 当前要画的轨道：[{ el, origin, basis, n,
       push(id, osculating(r, v, 8.88769e-10), S.pos.earth, null, 160);
     } else if (A.MOON_EL[id]) {
       var par = b.parent;
+      if (b.minorMoon && id !== S.focus && id !== S.selected) continue;   // 418 颗小卫星：只在选中/聚焦时画轨道，避免糊成一片
       push(id, A.moonElements(id, S.jd), S.pos[par], A.equatorBasis(rotOf(par)), 128);
     }
   }
@@ -1492,6 +1493,7 @@ function drawOverlay(list, orbits, dark) {
       b = B[id];
       if (!S.pos[id] || (b.comet && !S.show.comets) || ((S.view === 'earth' || S.view === 'sky') && id === 'earth')) continue;
       if (S.view === 'sky' && ((S.show.horizon && altAzOf([S.pos[id][0] - cam.pos[0], S.pos[id][1] - cam.pos[1], S.pos[id][2] - cam.pos[2]]).alt < 0) || (b.parent && id !== S.selected))) continue;
+      if (b.minorMoon && id !== S.selected && id !== S.focus) continue;   // 小卫星平时不显示标签
       pr = project(S.pos[id]);
       if (!pr || pr.x < -60 || pr.x > S.W + 60 || pr.y < -60 || pr.y > S.H + 60) continue;
       var pri = id === S.selected ? 100 : id === S.focus ? 90 : id === 'sun' ? 80 : b.parent ? (b.parent === S.focus ? 36 : 30) : b.type === '行星' ? 70 : b.comet ? 40 : 50;
@@ -2098,7 +2100,7 @@ function buildList() {
     html += '<h3>' + g.title + '</h3>';
     g.ids.forEach(function (id) {
       html += item(id);
-      (moons[id] || []).forEach(function (m) { html += item(m, 'moon'); });
+      (moons[id] || []).filter(function (m) { return !B[m].minorMoon; }).forEach(function (m) { html += item(m, 'moon'); });
     });
   });
   $('bodylist').innerHTML = html;
@@ -2122,7 +2124,7 @@ function buildZoomSelect() {
     html += '<optgroup label="' + g.title + '">';
     g.ids.forEach(function (id) {
       html += '<option value="' + id + '">' + B[id].zh + '</option>';
-      (moons[id] || []).forEach(function (m) { html += '<option value="' + m + '">' + B[m].zh + '</option>'; });
+      (moons[id] || []).filter(function (m) { return !B[m].minorMoon; }).forEach(function (m) { html += '<option value="' + m + '">' + B[m].zh + '</option>'; });
     });
     html += '</optgroup>';
   });
