@@ -99,9 +99,9 @@
       }
     },
     'custom': {
-      G: G_AU, dt: 0.05, label: '自定义（从太阳开始，自行添加天体）',
+      G: G_AU, dt: 0.05, label: '自定义（空白 · 完全自由）',
       mk: function () {
-        return [body('star', '太阳', 0, 0, 0, 0, 0, 0)];
+        return [];
       }
     },
     'solar-system': {
@@ -564,7 +564,8 @@
       ts.innerHTML = oh; ts.value = String(LAB.track);
     }
     var ob = document.getElementById('lab-orbits');
-    if (ob) {
+    if (ob && !LAB.bodies.length) ob.innerHTML = '<div class="note">空白系统 · 完全自由：用「添加天体」加入第一颗（恒星 / 行星 / 黑洞 / 自定义）</div>';
+    if (ob && LAB.bodies.length) {
       var prim = LAB.bodies[0];
       for (var k = 1; k < LAB.bodies.length; k++) if (LAB.bodies[k].m > prim.m) prim = LAB.bodies[k];
       var hh = '';
