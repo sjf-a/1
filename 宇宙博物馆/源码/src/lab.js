@@ -1,0 +1,876 @@
+/* ===== 宇宙博物馆 · N 体天体系统模拟 v8 —— 3D =====
+   单位：AU / 天 / 太阳质量；G = 0.0002959122082855911 AU³/(Msun·d²)（真实物理量）
+   - 3D 坐标 (x,y,z)、速度 (vx,vy,vz)；四阶 Yoshida 辛积分（3D）
+   - 模型：恒星 / 中子星 / 黑洞 / 类地行星 / 类木行星 / 自定义（质量 + 物理半径）
+   - 视图：拖空白 = 旋转（yaw/pitch）· 滚轮 = 以指针为中心缩放 · 右键/Shift 拖 = 平移
+   - 右侧列表点选天体 → 在画布上拖它（在屏幕平面内移动，沿深度保持）
+   - 轨道参数（相对最大质量天体）：a / e / i / T / 近远点；洛希极限；碰撞合并
+   - 初始轨道：a, e, i + 方向 → 沿轨道切向速度（可再精确手改）
+*/
+(function () {
+  'use strict';
+  var G_AU = 0.0002959122082855911;
+  var AU_KM = 149597870.7, MSUN = 1.98847e30;
+  var VGAL = 220 * 86400 / 149597870.7;   // 220 km/s → AU/天 ≈ 0.12706（太阳系绕银河系中心公转速度）
+  var RSUN_AU = 695700 / AU_KM, RE_AU = 6371 / AU_KM, RJ_AU = 71492 / AU_KM;
+  var MSUN_KG = 1.98847e30, MEARTH_KG = 5.9722e24, MEARTH_MSUN = MEARTH_KG / MSUN_KG;
+  var MASS_UNITS = { msun: { n: 'M☉', f: 1 }, mearth: { n: 'M⊕', f: 1 / MEARTH_MSUN }, kg: { n: 'kg', f: MSUN_KG } };
+
+  function fmtNum(v, exp) { if (!isFinite(v)) return ''; if (exp || (v !== 0 && (Math.abs(v) >= 1e6 || Math.abs(v) < 1e-3))) return v.toExponential(4); return String(+v.toPrecision(5)); }
+  function massText(mMsun) { var u = LAB.munit; return fmtNum(mMsun * MASS_UNITS[u].f, u === 'kg'); }
+
+  // 理论模型：m 质量(M☉) · r 物理半径(AU) · c 颜色 · size 屏幕上显示半径(px，比例合理：恒星>类木>类地，中子星小但亮)
+  var MODELS = {
+    earth: { n: '类地行星', m: 3.00349e-6, r: RE_AU, c: '#7fc0ff', size: 4.5 },
+    jupiter: { n: '类木行星', m: 9.5458e-4, r: RJ_AU, c: '#e0b98a', size: 8 },
+    star: { n: '恒星', m: 1.0, r: RSUN_AU, c: '#ffd27a', size: 12 },
+    neutron: { n: '中子星', m: 1.4, r: 12 / AU_KM, c: '#bfe6ff', size: 3.5 },
+    bh: { n: '黑洞', m: 10.0, r: 2 * 6.674e-11 * 10 * MSUN / (299792458 * 299792458) / (AU_KM * 1000), c: '#b7a6ff', size: 7 }
+  };
+
+  var LAB = {
+    key: 'sun-earth', G: G_AU, dt: 0.02, t: 0, playing: false, speed: 8,
+    bodies: [], E0: 0, open: false,
+    yaw: 0.7, pitch: 0.5, panx: 0, pany: 0, zoom: 1,
+    sel: -1, msg: '', merges: 0, munit: 'msun', pendingM: 3.00349e-6, track: -1, dim: 3, galv: false
+  };
+  window.__lab = LAB;
+
+  function body(model, name, x, y, z, vx, vy, vz, mOverride) {
+    var M = MODELS[model] || MODELS.earth;
+    var mm = (mOverride !== undefined ? mOverride : M.m);
+    return { n: name || M.n, model: model, m: mm, baseM: mm, r: M.r, x: x, y: y, z: z, vx: vx, vy: vy, vz: vz, c: M.c, trail: [] };
+  }
+
+  var PRESETS = {
+    'sun-earth': {
+      G: G_AU, dt: 0.02, label: '太阳 + 地球（圆轨道）',
+      mk: function () {
+        var v = Math.sqrt(G_AU / 1.0);
+        return [body('star', '太阳', 0, 0, 0, 0, -3.0035e-6 * v, 0), body('earth', '地球', 1, 0, 0, 0, v, 0)];
+      }
+    },
+    'giants': {
+      G: G_AU, dt: 0.5, label: '太阳 + 木星 + 土星',
+      mk: function () {
+        var b = [body('star', '太阳', 0, 0, 0, 0, 0, 0)];
+        var a1 = 5.204, a2 = 9.58;
+        b.push(body('jupiter', '木星', a1, 0, 0, 0, Math.sqrt(G_AU / a1), 0));
+        var th = 1.15;
+        b.push(body('jupiter', '土星', a2 * Math.cos(th), a2 * Math.sin(th), 0, -Math.sqrt(G_AU / a2) * Math.sin(th), Math.sqrt(G_AU / a2) * Math.cos(th), 0));
+        b[2].m = 0.0002857; b[2].baseM = 0.0002857; b[2].c = '#e8d9a8'; b[2].n = '土星'; b[2].r = 60268 / AU_KM;
+        var px = 0, py = 0, vx = 0, vy = 0;
+        for (var i = 1; i < b.length; i++) { px += b[i].m * b[i].x; py += b[i].m * b[i].y; vx += b[i].m * b[i].vx; vy += b[i].m * b[i].vy; }
+        b[0].vx = -vx; b[0].vy = -vy;
+        return b;
+      }
+    },
+    'binary': {
+      G: G_AU, dt: 0.05, label: '双星 + 行星',
+      mk: function () {
+        var m1 = 1.0, m2 = 0.7, r = 1.0;
+        var vrel = Math.sqrt(G_AU * (m1 + m2) / r);
+        var x1 = -r * m2 / (m1 + m2), x2 = r * m1 / (m1 + m2);
+        var v1 = vrel * m2 / (m1 + m2), v2 = vrel * m1 / (m1 + m2);
+        var a = 2.8, vp = Math.sqrt(G_AU * (m1 + m2) / a), inc = 0.35;
+        var A = body('star', 'A 星', x1, 0, 0, 0, -v1, 0, m1);
+        var B = body('star', 'B 星', x2, 0, 0, 0, v2, 0, m2); B.c = '#ff9c6a'; B.size = 9;
+        var P = body('earth', '行星', a, 0, 0, 0, vp * Math.cos(inc), vp * Math.sin(inc), 1e-5);
+        return [A, B, P];
+      }
+    },
+    'figure8': {
+      G: 1.0, dt: 0.0015, label: '图-8 三体舞蹈（G=1 单位制）',
+      mk: function () {
+        function f(nm, x, y, vx, vy, c) { return { n: nm, model: 'star', m: 1, baseM: 1, r: 0.02, x: x, y: y, z: 0, vx: vx, vy: vy, vz: 0, c: c, trail: [] }; }
+        return [f('A', -0.97000436, 0.24308753, 0.466203685, 0.43236573, '#ffd27a'),
+                f('B', 0.97000436, -0.24308753, 0.466203685, 0.43236573, '#7fc0ff'),
+                f('C', 0, 0, -0.93240737, -0.86473146, '#ff9c6a')];
+      }
+    },
+    'bh-star': {
+      G: G_AU, dt: 0.2, label: '黑洞（10 M☉）+ 恒星（1 M☉）',
+      mk: function () {
+        var m1 = 10, m2 = 1, r = 5;
+        var vrel = Math.sqrt(G_AU * (m1 + m2) / r);
+        var x1 = -r * m2 / (m1 + m2), x2 = r * m1 / (m1 + m2);
+        var v1 = vrel * m2 / (m1 + m2), v2 = vrel * m1 / (m1 + m2);
+        return [body('bh', '黑洞', x1, 0, 0, 0, -v1, 0, m1), body('star', '恒星', x2, 0, 0, 0, v2, 0, m2)];
+      }
+    },
+    'custom': {
+      G: G_AU, dt: 0.05, label: '自定义（从太阳开始，自行添加天体）',
+      mk: function () {
+        return [body('star', '太阳', 0, 0, 0, 0, 0, 0)];
+      }
+    },
+    'solar-system': {
+      G: G_AU, dt: 0.05, label: '太阳系 · 八大行星（近似圆轨道）',
+      mk: function () {
+        var list = [
+          ['水星', 1.6601e-7, 0.3871, 2440, '#b8b0a0', 0.0, 2.6],
+          ['金星', 2.4478e-6, 0.7233, 6052, '#e8d08a', 1.05, 4.2],
+          ['地球', 3.0035e-6, 1.0, 6371, '#7fc0ff', 2.1, 4.5],
+          ['火星', 3.2272e-7, 1.5237, 3390, '#e08060', 3.15, 3.0],
+          ['木星', 9.5458e-4, 5.2044, 71492, '#e0b98a', 4.2, 8.0],
+          ['土星', 2.8578e-4, 9.5826, 60268, '#e8d9a8', 0.9, 7.0],
+          ['天王星', 4.3662e-5, 19.2184, 25559, '#9fe0e8', 2.6, 5.5],
+          ['海王星', 5.1514e-5, 30.11, 24764, '#6f8fe8', 4.5, 5.4]
+        ];
+        var b = [body('star', '太阳', 0, 0, 0, 0, 0, 0)];
+        for (var i = 0; i < list.length; i++) {
+          var it = list[i], a = it[2], th = it[5];
+          var v = Math.sqrt(G_AU * (1 + it[1]) / a);
+          var mod = (i >= 4) ? 'jupiter' : 'earth';
+          var bb = body(mod, it[0], a * Math.cos(th), a * Math.sin(th), 0, -v * Math.sin(th), v * Math.cos(th), 0, it[1]);
+          bb.r = it[3] / AU_KM; bb.c = it[4]; bb.size = it[6];
+          b.push(bb);
+        }
+        var vx = 0, vy = 0;
+        for (i = 1; i < b.length; i++) { vx += b[i].m * b[i].vx; vy += b[i].m * b[i].vy; }
+        b[0].vx = -vx; b[0].vy = -vy;
+        return b;
+      }
+    },
+    'neutron-star': {
+      G: G_AU, dt: 0.002, label: '中子星（1.4 M☉）+ 类地行星',
+      mk: function () {
+        var m1 = 1.4, m2 = 3.00349e-6, r = 0.3;
+        var vrel = Math.sqrt(G_AU * (m1 + m2) / r);
+        var x1 = -r * m2 / (m1 + m2), x2 = r * m1 / (m1 + m2);
+        var v1 = vrel * m2 / (m1 + m2), v2 = vrel * m1 / (m1 + m2);
+        return [body('neutron', '中子星', x1, 0, 0, 0, -v1, 0, m1), body('earth', '类地行星', x2, 0, 0, 0, v2, 0, m2)];
+      }
+    }
+  };
+
+  function densityKg(b) {
+    var rr = b.r * AU_KM * 1000;
+    return b.m * MSUN_KG / (4 / 3 * Math.PI * rr * rr * rr);
+  }
+  // 洛希极限（按卫星类型分两种公式）：
+  //   流体（类木行星/恒星）  d = 2.44 R_p (ρ_p/ρ_s)^(1/3)
+  //   刚体（类地行星/中子星） d = 1.26 R_p (ρ_p/ρ_s)^(1/3)
+  // 主星黑洞 → 潮汐半径 R_s (M/m)^(1/3)
+  function rocheCoef(sat) { return (sat.model === 'jupiter' || sat.model === 'star') ? 2.44 : 1.26; }
+  function rocheKind(sat) { return (sat.model === 'jupiter' || sat.model === 'star') ? '流体 2.44' : '刚体 1.26'; }
+  function rocheLimit(prim, sat) {
+    if (sat.m <= 0) return NaN;
+    if (prim.model === 'bh') return sat.r * Math.cbrt(prim.m / sat.m);
+    return rocheCoef(sat) * prim.r * Math.cbrt(densityKg(prim) / densityKg(sat));
+  }
+
+  function energy(bodies, G) {
+    var K = 0, U = 0, i, j;
+    for (i = 0; i < bodies.length; i++) {
+      var b = bodies[i]; K += 0.5 * b.m * (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz);
+      for (j = 0; j < i; j++) {
+        var d = bodies[j], dx = b.x - d.x, dy = b.y - d.y, dz = b.z - d.z;
+        U -= G * b.m * d.m / (Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-12);
+      }
+    }
+    return K + U;
+  }
+
+  function accel(bodies, G) {
+    var n = bodies.length, ax = new Array(n).fill(0), ay = new Array(n).fill(0), az = new Array(n).fill(0), i, j;
+    for (i = 0; i < n; i++) {
+      for (j = i + 1; j < n; j++) {
+        var dx = bodies[j].x - bodies[i].x, dy = bodies[j].y - bodies[i].y, dz = bodies[j].z - bodies[i].z;
+        var r2 = dx * dx + dy * dy + dz * dz, rr = Math.sqrt(r2) || 1e-12;
+        var f = G / (r2 * rr);
+        ax[i] += f * bodies[j].m * dx; ay[i] += f * bodies[j].m * dy; az[i] += f * bodies[j].m * dz;
+        ax[j] -= f * bodies[i].m * dx; ay[j] -= f * bodies[i].m * dy; az[j] -= f * bodies[i].m * dz;
+      }
+    }
+    return [ax, ay, az];
+  }
+
+  var W1 = 1.0 / (2.0 - Math.pow(2.0, 1.0 / 3.0)), W0 = 1.0 - 2.0 * W1;
+  var YC = [W1 / 2, (W1 + W0) / 2, (W1 + W0) / 2, W1 / 2], YD = [W1, W0, W1];
+
+  function step(dt, G) {
+    var b = LAB.bodies, i, k;
+    if (!b.length) return;
+    for (k = 0; k < 3; k++) {
+      for (i = 0; i < b.length; i++) { b[i].x += YC[k] * dt * b[i].vx; b[i].y += YC[k] * dt * b[i].vy; b[i].z += YC[k] * dt * b[i].vz; }
+      var a = accel(b, G);
+      for (i = 0; i < b.length; i++) { b[i].vx += YD[k] * dt * a[0][i]; b[i].vy += YD[k] * dt * a[1][i]; b[i].vz += YD[k] * dt * a[2][i]; }
+    }
+    for (i = 0; i < b.length; i++) { b[i].x += YC[3] * dt * b[i].vx; b[i].y += YC[3] * dt * b[i].vy; b[i].z += YC[3] * dt * b[i].vz; }
+    LAB.t += dt;
+    collide(G);
+    rocheCheck();
+  }
+
+  function collide(G) {
+    var b = LAB.bodies, i, j;
+    for (i = 0; i < b.length; i++) {
+      for (j = i + 1; j < b.length; j++) {
+        var dx = b[j].x - b[i].x, dy = b[j].y - b[i].y, dz = b[j].z - b[i].z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < b[i].r + b[j].r) {
+          var big = b[i].m >= b[j].m ? i : j, sm = big === i ? j : i;
+          var A = b[big], B = b[sm], M = A.m + B.m;
+          A.x = (A.m * A.x + B.m * B.x) / M; A.y = (A.m * A.y + B.m * B.y) / M; A.z = (A.m * A.z + B.m * B.z) / M;
+          A.vx = (A.m * A.vx + B.m * B.vx) / M; A.vy = (A.m * A.vy + B.m * B.vy) / M; A.vz = (A.m * A.vz + B.m * B.vz) / M;
+          A.m = M; A.r = Math.cbrt(A.r * A.r * A.r + B.r * B.r * B.r); A.trail = [];
+          b.splice(sm, 1);
+          if (LAB.track === sm) LAB.track = big; else if (LAB.track > sm) LAB.track--;
+          LAB.merges++; LAB.msg = '碰撞合并 → ' + A.n + '（M = ' + M.toExponential(2) + ' M☉）';
+          if (LAB.sel === sm) LAB.sel = -1; else if (LAB.sel > sm) LAB.sel--;
+          return collide(G);
+        }
+      }
+    }
+  }
+
+  function rocheCheck() {
+    var b = LAB.bodies, i; if (b.length < 2) return;
+    var pi = 0; for (i = 1; i < b.length; i++) if (b[i].m > b[pi].m) pi = i;
+    for (i = 0; i < b.length; i++) {
+      if (i === pi) continue;
+      var rl = rocheLimit(b[pi], b[i]); if (!isFinite(rl)) continue;
+      var dd = Math.sqrt(Math.pow(b[i].x - b[pi].x, 2) + Math.pow(b[i].y - b[pi].y, 2) + Math.pow(b[i].z - b[pi].z, 2));
+      if (dd < rl) {
+        LAB.msg = '⚠ ' + b[i].n + ' 进入洛希极限（r = ' + dd.toFixed(3) + ' < ' + rl.toFixed(3) + ' AU）→ 潮汐解体';
+        b.splice(i, 1);
+        if (LAB.sel === i) LAB.sel = -1; else if (LAB.sel > i) LAB.sel--;
+        return rocheCheck();
+      }
+    }
+  }
+
+  function initPreset(key) {
+    LAB.key = key;
+    var P = PRESETS[key] || PRESETS['sun-earth'];
+    LAB.G = P.G; LAB.dt = P.dt; LAB.t = 0; LAB.playing = false;
+    LAB.bodies = P.mk();
+    for (var i = 0; i < LAB.bodies.length; i++) LAB.bodies[i].trail = [];
+    LAB.E0 = energy(LAB.bodies, LAB.G);
+    LAB.zoom = 1; LAB.panx = 0; LAB.pany = 0; LAB.yaw = 0.7; LAB.pitch = 0.5;
+    LAB.merges = 0; LAB.msg = ''; LAB.sel = -1; LAB.track = -1; LAB.galv = false;
+    var gcb = document.getElementById('lab-galv'); if (gcb) gcb.checked = false;
+    view = null;
+  }
+
+  // -------- 轨道参数（相对最大质量天体，3D） --------
+  function orbitParams(b, prim, G) {
+    var rx = b.x - prim.x, ry = b.y - prim.y, rz = b.z - prim.z;
+    var vx = b.vx - prim.vx, vy = b.vy - prim.vy, vz = b.vz - prim.vz;
+    var r = Math.sqrt(rx * rx + ry * ry + rz * rz), v2 = vx * vx + vy * vy + vz * vz, mu = G * (prim.m + b.m);
+    if (r < 1e-12) return null;
+    var a = 1 / (2 / r - v2 / mu);
+    var rv = rx * vx + ry * vy + rz * vz;
+    var ex = ((v2 - mu / r) * rx - rv * vx) / mu, ey = ((v2 - mu / r) * ry - rv * vy) / mu, ez = ((v2 - mu / r) * rz - rv * vz) / mu;
+    var e = Math.sqrt(ex * ex + ey * ey + ez * ez);
+    var hx = ry * vz - rz * vy, hy = rz * vx - rx * vz, hz = rx * vy - ry * vx;
+    var h = Math.sqrt(hx * hx + hy * hy + hz * hz);
+    var inc = h > 1e-14 ? Math.acos(Math.max(-1, Math.min(1, hz / h))) * 180 / Math.PI : 0;
+    var T = a > 0 ? 2 * Math.PI * Math.sqrt(a * a * a / mu) : NaN;
+    return { a: a, e: e, inc: inc, T: T };
+  }
+
+  var cv, ctx, dpr = 1, W = 0, H = 0, view = null, SP = [];
+
+  function sizeCanvas() {
+    if (!cv) return;
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    var r = cv.getBoundingClientRect(); W = r.width; H = r.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  // 跟踪目标：月 -2 = 系统质心；>=0 = 该天体；-1 = 不跟踪
+  function trackPos() {
+    var b = LAB.bodies;
+    if (LAB.track === -2 && b.length) {
+      var M = 0, sx = 0, sy = 0, sz = 0;
+      for (var i = 0; i < b.length; i++) { M += b[i].m; sx += b[i].m * b[i].x; sy += b[i].m * b[i].y; sz += b[i].m * b[i].z; }
+      if (M > 0) return [sx / M, sy / M, sz / M];
+    } else if (LAB.track >= 0 && b[LAB.track]) return [b[LAB.track].x, b[LAB.track].y, b[LAB.track].z];
+    return null;
+  }
+  function trackName() {
+    if (LAB.track === -2) return '系统质心';
+    if (LAB.track >= 0 && LAB.bodies[LAB.track]) return LAB.bodies[LAB.track].n;
+    return '无';
+  }
+
+  function computeView() {
+    var b = LAB.bodies; if (!b.length) { view = { cx: 0, cy: 0, cz: 0, base: 1 }; return; }
+    var minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity, minz = Infinity, maxz = -Infinity, i, j;
+    function ext(x, y, z) {
+      if (x < minx) minx = x; if (x > maxx) maxx = x;
+      if (y < miny) miny = y; if (y > maxy) maxy = y;
+      if (z < minz) minz = z; if (z > maxz) maxz = z;
+    }
+    for (i = 0; i < b.length; i++) {
+      ext(b[i].x, b[i].y, b[i].z);
+      var tr = b[i].trail;
+      for (j = 0; j < tr.length; j += 4) ext(tr[j][0], tr[j][1], tr[j][2]);
+    }
+    var cx = (minx + maxx) / 2, cy = (miny + maxy) / 2, cz = (minz + maxz) / 2;
+    var tp = trackPos();
+    if (tp) { cx = tp[0]; cy = tp[1]; cz = tp[2]; }
+    var R = 0;
+    for (i = 0; i < b.length; i++) R = Math.max(R, Math.hypot(b[i].x - cx, b[i].y - cy, b[i].z - cz));
+    for (i = 0; i < b.length; i++) {
+      var tr = b[i].trail;
+      for (j = 0; j < tr.length; j += 4) R = Math.max(R, Math.hypot(tr[j][0] - cx, tr[j][1] - cy, tr[j][2] - cz));
+    }
+    if (R <= 1e-9) R = 1;
+    view = { cx: cx, cy: cy, cz: cz, base: Math.min(W, H) * 0.40 / R };
+  }
+
+  function drawRadius(b) {
+    if (b.size) return b.size;
+    if (b.model === 'custom') return Math.max(3, Math.min(14, 3 + 3.2 * Math.log10(1 + b.m / 1e-6)));
+    var s = (MODELS[b.model] || MODELS.earth).size || 4;
+    if (b.model === 'star') s = Math.max(6, Math.min(16, 8 + 4 * Math.log10(Math.max(0.05, b.m))));
+    return s;
+  }
+  function shade(hex, f) {
+    var n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    r = Math.max(0, Math.min(255, Math.round(r * f))); g = Math.max(0, Math.min(255, Math.round(g * f))); b = Math.max(0, Math.min(255, Math.round(b * f)));
+    return 'rgb(' + r + ',' + g + ',' + b + ')';
+  }
+  function hexA(hex, a) {
+    var n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+  }
+
+  function draw() {
+    if (!ctx) return;
+    ctx.fillStyle = '#04070f'; ctx.fillRect(0, 0, W, H);
+    var b = LAB.bodies, i, j;
+    if (b.length) {
+      if (!view) computeView();
+      var sc = view.base * LAB.zoom;
+      var tp = trackPos();
+      var ocx = tp ? tp[0] : view.cx, ocy = tp ? tp[1] : view.cy, ocz = tp ? tp[2] : view.cz;
+      var cyw = Math.cos(LAB.yaw), syw = Math.sin(LAB.yaw), cp = Math.cos(LAB.pitch), sp = Math.sin(LAB.pitch);
+      function proj(x, y, z) {
+        var wx = x - ocx, wy = y - ocy, wz = z - ocz;
+        var x1 = wx * cyw - wy * syw, y1 = wx * syw + wy * cyw;
+        var y2 = y1 * cp - wz * sp, z2 = y1 * sp + wz * cp;
+        return [W / 2 + LAB.panx + x1 * sc, H / 2 + LAB.pany - y2 * sc, z2];
+      }
+      // 参考网格（z = 0 平面）—— 无限延伸：以视野中心铺满整个画布
+      (function () {
+        var sc2 = view.base * LAB.zoom;
+        var raw = 70 / sc2;
+        var pw = Math.pow(10, Math.floor(Math.log10(raw || 1)));
+        var step = raw / pw < 2 ? pw : (raw / pw < 5 ? 2 * pw : 5 * pw);
+        var cxs = Math.round(ocx / step) * step, cys = Math.round(ocy / step) * step;
+        var nn = Math.ceil((Math.sqrt(W * W + H * H) / 2 + 60) / sc2 / step) + 1;
+        var R = Math.hypot(ocx, ocy) + (Math.sqrt(W * W + H * H) / 2 + 80) / sc2;
+        ctx.strokeStyle = 'rgba(70,100,140,.26)'; ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (var g = -nn; g <= nn; g++) {
+          var p1 = proj(cxs + g * step, cys - nn * step, 0), p2 = proj(cxs + g * step, cys + nn * step, 0);
+          ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]);
+          var q1 = proj(cxs - nn * step, cys + g * step, 0), q2 = proj(cxs + nn * step, cys + g * step, 0);
+          ctx.moveTo(q1[0], q1[1]); ctx.lineTo(q2[0], q2[1]);
+        }
+        ctx.stroke();
+        // 加亮的 +x / +y 轴（过原点）
+        ctx.strokeStyle = 'rgba(255,123,123,.42)'; ctx.beginPath();
+        var ax1 = proj(-R, 0, 0), ax2 = proj(R, 0, 0); ctx.moveTo(ax1[0], ax1[1]); ctx.lineTo(ax2[0], ax2[1]); ctx.stroke();
+        ctx.strokeStyle = 'rgba(143,227,143,.42)'; ctx.beginPath();
+        var ay1 = proj(0, -R, 0), ay2 = proj(0, R, 0); ctx.moveTo(ay1[0], ay1[1]); ctx.lineTo(ay2[0], ay2[1]); ctx.stroke();
+        // +x / +y 标签放在可见轴端；0 标签在原点
+        function edgePos(wx, wy) {
+          var bp = null, t;
+          for (t = 0; t <= 160; t++) { var f = t / 160; var pp = proj(wx * f, wy * f, 0); if (pp[0] > 18 && pp[0] < W - 24 && pp[1] > 22 && pp[1] < H - 22) bp = pp; }
+          return bp;
+        }
+        ctx.fillStyle = 'rgba(150,200,255,.85)'; ctx.font = '11px "Microsoft YaHei",sans-serif';
+        var ep = edgePos(R, 0); if (ep) ctx.fillText('+x', ep[0] + 4, ep[1] - 4);
+        ep = edgePos(0, R); if (ep) ctx.fillText('+y', ep[0] + 4, ep[1] - 4);
+        var op = proj(0, 0, 0); if (op[0] > 0 && op[0] < W && op[1] > 0 && op[1] < H) { ctx.fillStyle = 'rgba(150,180,220,.7)'; ctx.fillText('0', op[0] + 4, op[1] + 13); }
+        ctx.fillStyle = 'rgba(100,130,170,.6)'; ctx.fillText('参考平面 z = 0 · 网格 ' + (step >= 1 ? step.toFixed(0) : step.toPrecision(2)) + ' AU（无限延伸）', 12, 34);
+      })();
+      // 速度方向箭头
+      for (i = 0; i < b.length; i++) {
+        var vb = b[i], vvv = Math.sqrt(vb.vx * vb.vx + vb.vy * vb.vy + vb.vz * vb.vz);
+        if (vvv < 1e-12) continue;
+        var pr1 = proj(vb.x, vb.y, vb.z);
+        var vx1 = vb.vx * cyw - vb.vy * syw, vy1 = vb.vx * syw + vb.vy * cyw;
+        var vy2 = vy1 * cp - vb.vz * sp;
+        var vl = Math.hypot(vx1, vy2) || 1;
+        var ux = vx1 / vl, uy = -vy2 / vl;
+        var rr0 = drawRadius(vb) + 2, rr1 = rr0 + 18;
+        ctx.strokeStyle = 'rgba(170,205,255,.55)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(pr1[0] + ux * rr0, pr1[1] + uy * rr0); ctx.lineTo(pr1[0] + ux * rr1, pr1[1] + uy * rr1); ctx.stroke();
+        ctx.fillStyle = 'rgba(170,205,255,.6)';
+        ctx.beginPath(); ctx.moveTo(pr1[0] + ux * (rr1 + 5), pr1[1] + uy * (rr1 + 5));
+        ctx.lineTo(pr1[0] + ux * rr1 - uy * 3.5, pr1[1] + uy * rr1 + ux * 3.5);
+        ctx.lineTo(pr1[0] + ux * rr1 + uy * 3.5, pr1[1] + uy * rr1 - ux * 3.5); ctx.closePath(); ctx.fill();
+      }
+      // 轨迹
+      ctx.lineWidth = 1.1;
+      for (i = 0; i < b.length; i++) {
+        var tr = b[i].trail; if (tr.length < 2) continue;
+        ctx.strokeStyle = hexA(b[i].c, 0.42); ctx.beginPath();
+        for (j = 0; j < tr.length; j++) { var q = proj(tr[j][0], tr[j][1], tr[j][2]); if (!j) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]); }
+        ctx.stroke();
+      }
+      // 投影 + 深度排序
+      SP.length = 0;
+      for (i = 0; i < b.length; i++) {
+        var p = proj(b[i].x, b[i].y, b[i].z);
+        SP.push({ i: i, x: p[0], y: p[1], z: p[2], r: drawRadius(b[i]) });
+      }
+      SP.sort(function (a, c) { return a.z - c.z; });
+      for (var k = 0; k < SP.length; k++) {
+        var s = SP[k], bb = b[s.i], bx = s.x, by = s.y, rr = s.r;
+        // 光晕
+        if (bb.model === 'star' || bb.model === 'neutron') {
+          var gl = ctx.createRadialGradient(bx, by, rr * 0.4, bx, by, rr * 3.2);
+          gl.addColorStop(0, hexA(bb.c, 0.55)); gl.addColorStop(1, hexA(bb.c, 0));
+          ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(bx, by, rr * 3.2, 0, 6.2832); ctx.fill();
+        }
+        if (bb.model === 'bh') {
+          ctx.beginPath(); ctx.arc(bx, by, rr, 0, 6.2832);
+          ctx.fillStyle = '#010206'; ctx.fill();
+          ctx.lineWidth = 2; ctx.strokeStyle = bb.c; ctx.stroke();
+          var gl2 = ctx.createRadialGradient(bx, by, rr, bx, by, rr * 2.6);
+          gl2.addColorStop(0, hexA(bb.c, 0.35)); gl2.addColorStop(1, hexA(bb.c, 0));
+          ctx.fillStyle = gl2; ctx.beginPath(); ctx.arc(bx, by, rr * 2.6, 0, 6.2832); ctx.fill();
+        } else {
+          // 球体（受光：左上亮，右下暗）
+          var g = ctx.createRadialGradient(bx - rr * 0.38, by - rr * 0.38, rr * 0.12, bx, by, rr);
+          g.addColorStop(0, shade(bb.c, 1.55)); g.addColorStop(0.45, shade(bb.c, 1.0)); g.addColorStop(1, shade(bb.c, 0.28));
+          ctx.beginPath(); ctx.arc(bx, by, rr, 0, 6.2832); ctx.fillStyle = g; ctx.fill();
+        }
+        if (s.i === LAB.sel) {
+          ctx.beginPath(); ctx.arc(bx, by, rr + 5, 0, 6.2832);
+          ctx.strokeStyle = 'rgba(127,192,255,.95)'; ctx.lineWidth = 1.5; ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(220,232,250,.92)';
+        ctx.font = '600 12px "Microsoft YaHei", sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(bb.n, bx + rr + 5, by);
+      }
+      // 坐标轴指示器（右下角）
+      (function () {
+        var gx = W - 66, gy = H - 64;
+        function dir(x, y, z) {
+          var a1 = x * cyw - y * syw, b1 = x * syw + y * cyw;
+          var b2 = b1 * cp - z * sp;
+          return [a1, -b2];
+        }
+        var axes = [[1, 0, 0, '+x', '#ff7b7b'], [0, 1, 0, '+y', '#8fe38f'], [0, 0, 1, '+z', '#7fc0ff']];
+        ctx.lineWidth = 2; ctx.font = '600 11px "Microsoft YaHei",sans-serif';
+        for (var a = 0; a < 3; a++) {
+          var d = dir(axes[a][0], axes[a][1], axes[a][2]);
+          var ex = gx + d[0] * 30, ey = gy + d[1] * 30;
+          ctx.strokeStyle = axes[a][4]; ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(ex, ey); ctx.stroke();
+          ctx.fillStyle = axes[a][4]; ctx.fillText(axes[a][3], ex + d[0] * 9 - 4, ey + d[1] * 9 + 4);
+        }
+        ctx.fillStyle = 'rgba(160,190,230,.9)'; ctx.beginPath(); ctx.arc(gx, gy, 2.5, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = 'rgba(110,140,180,.7)'; ctx.font = '10px "Microsoft YaHei",sans-serif';
+        ctx.fillText('坐标轴', gx - 16, gy + 34);
+      })();
+      // 被跟踪目标处的 xyz 坐标轴图示
+      (function () {
+        var tx = null, ty = null, tn = null;
+        if (LAB.track >= 0 && b[LAB.track]) {
+          for (var q = 0; q < SP.length; q++) if (SP[q].i === LAB.track) { tx = SP[q].x; ty = SP[q].y; break; }
+          tn = b[LAB.track].n;
+        } else if (LAB.track === -2 && b.length) {
+          var M0 = 0, sxx = 0, syy = 0, szt = 0;
+          for (var q2 = 0; q2 < b.length; q2++) { M0 += b[q2].m; sxx += b[q2].m * b[q2].x; syy += b[q2].m * b[q2].y; szt += b[q2].m * b[q2].z; }
+          if (M0 > 0) { var cp0 = proj(sxx / M0, syy / M0, szt / M0); tx = cp0[0]; ty = cp0[1]; tn = '系统质心'; }
+        }
+        if (tx === null) return;
+        var L = 30;
+        function av(wx, wy, wz) {
+          var x1v = wx * cyw - wy * syw, y1v = wx * syw + wy * cyw;
+          var y2v = y1v * cp - wz * sp;
+          return [x1v * L, -y2v * L];
+        }
+        var AX = [[1, 0, 0, 'x', '#ff7b7b'], [0, 1, 0, 'y', '#8fe38f'], [0, 0, 1, 'z', '#7fc0ff']];
+        ctx.lineWidth = 1.8; ctx.font = '600 11px "Microsoft YaHei",sans-serif';
+        for (var a2 = 0; a2 < 3; a2++) {
+          var dv = av(AX[a2][0], AX[a2][1], AX[a2][2]);
+          var ex2 = tx + dv[0], ey2 = ty + dv[1];
+          ctx.strokeStyle = AX[a2][4]; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(ex2, ey2); ctx.stroke();
+          var dl = Math.hypot(dv[0], dv[1]) || 1;
+          ctx.fillStyle = AX[a2][4];
+          ctx.beginPath(); ctx.moveTo(ex2 + dv[0] / dl * 5, ey2 + dv[1] / dl * 5);
+          ctx.lineTo(ex2 - dv[1] / dl * 3, ey2 + dv[0] / dl * 3);
+          ctx.lineTo(ex2 + dv[1] / dl * 3, ey2 - dv[0] / dl * 3); ctx.closePath(); ctx.fill();
+          ctx.fillText(AX[a2][3], ex2 + dv[0] / dl * 12 - 3, ey2 + dv[1] / dl * 12 + 4);
+        }
+        ctx.fillStyle = 'rgba(190,215,245,.9)'; ctx.font = '11px "Microsoft YaHei",sans-serif';
+        ctx.fillText('跟踪: ' + tn, tx + 14, ty - 30);
+      })();
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    }
+    ctx.fillStyle = 'rgba(120,150,190,.75)'; ctx.font = '11px "Microsoft YaHei", sans-serif';
+    ctx.fillText((LAB.dim === 2 ? '2D · 拖空白 = 平移' : '3D · 拖空白 = 旋转') + ' · 滚轮 = 缩放 · 右键拖 = 平移 · 右侧点选后可拖天体 · 双击天体 = 选择并跟踪 · 双击空白 = 取消/跟踪质心 · 箭头 = 速度方向', 12, H - 10);
+    if (LAB.msg) { ctx.fillStyle = 'rgba(255,210,122,.92)'; ctx.fillText(LAB.msg, 12, 18); }
+  }
+
+  window.__labSP = SP;
+
+  var raf = 0, lastT = 0;
+  function loop(ts) {
+    raf = requestAnimationFrame(loop);
+    if (!LAB.open) return;
+    lastT = ts;
+    if (LAB.playing) {
+      var n = Math.max(1, Math.round(LAB.speed));
+      for (var i = 0; i < n; i++) step(LAB.dt, LAB.G);
+      for (var k = 0; k < LAB.bodies.length; k++) {
+        var tr = LAB.bodies[k].trail;
+        tr.push([LAB.bodies[k].x, LAB.bodies[k].y, LAB.bodies[k].z]);
+        if (tr.length > 3000) tr.shift();
+      }
+      updateInfo();
+    }
+    draw();
+  }
+
+  function updateInfo() {
+    var el = document.getElementById('lab-info'); if (!el) return;
+    var E = energy(LAB.bodies, LAB.G);
+    var dE = Math.abs(E - LAB.E0) / Math.abs(LAB.E0 || 1);
+    el.textContent = 't = ' + LAB.t.toFixed(2) + ' 天   ·   能量相对漂移 ' + dE.toExponential(2) +
+      '   ·   dt = ' + LAB.dt + ' 天 × ' + LAB.speed + ' 步/帧   ·   zoom ×' + LAB.zoom.toFixed(1) +
+      '   ·   yaw ' + (LAB.yaw * 180 / Math.PI).toFixed(0) + '° pitch ' + (LAB.pitch * 180 / Math.PI).toFixed(0) + '°' +
+      (LAB.track !== -1 ? '   ·   跟踪: ' + trackName() : '') + '   ·   ' + (LAB.dim === 2 ? '2D' : '3D') +
+      (LAB.galv ? '   ·   绕银河 220 km/s' : '');
+  }
+
+  function rebuildBodyList() {
+    var box = document.getElementById('lab-bodies'); if (!box) return;
+    var h = '';
+    for (var i = 0; i < LAB.bodies.length; i++) {
+      var b = LAB.bodies[i];
+      var edited = (b.baseM !== undefined && Math.abs(b.m - b.baseM) > Math.abs(b.baseM) * 1e-9 + 1e-30);
+      h += '<div class="labrow' + (edited ? ' edited' : '') + (i === LAB.sel ? ' sel' : '') + '" data-row="' + i + '"><i style="background:' + b.c + '"></i><span>' + b.n + '</span>' + (i === LAB.sel ? '<span class="labtag selbar">▶ 可拖</span>' : '') + (edited ? '<span class="labtag">已改</span>' : '') + '<button data-i="' + i + '" class="labdel" title="移除">×</button></div>' +
+        '<div class="labmline">质量 <input class="labm" data-i="' + i + '" value="' + massText(b.m) + '"> <span class="labunit">' + MASS_UNITS[LAB.munit].n + '</span></div>' +
+        '<div class="labmline">x <input class="labx" data-i="' + i + '" value="' + b.x.toFixed(4) + '"> y <input class="laby" data-i="' + i + '" value="' + b.y.toFixed(4) + '"> z <input class="labz" data-i="' + i + '" value="' + b.z.toFixed(4) + '"> AU</div>' +
+        '<div class="labmline">vx <input class="labvx" data-i="' + i + '" value="' + b.vx.toFixed(5) + '"> vy <input class="labvy" data-i="' + i + '" value="' + b.vy.toFixed(5) + '"> vz <input class="labvz" data-i="' + i + '" value="' + b.vz.toFixed(5) + '"> AU/天</div>' +
+        '<div class="labmline labrho">R = ' + (b.r * AU_KM).toLocaleString('en-US', { maximumFractionDigits: 0 }) + ' km · ρ = ' + (densityKg(b) / 1000).toPrecision(4) + ' g/cm³</div>';
+    }
+    box.innerHTML = h;
+    var ts = document.getElementById('lab-track');
+    if (ts) {
+      if (LAB.track >= LAB.bodies.length) LAB.track = -1;
+      var oh = '<option value="-1">不跟踪</option><option value="-2">系统质心（质心）</option>';
+      for (var t = 0; t < LAB.bodies.length; t++) oh += '<option value="' + t + '">' + LAB.bodies[t].n + '</option>';
+      ts.innerHTML = oh; ts.value = String(LAB.track);
+    }
+    var ob = document.getElementById('lab-orbits');
+    if (ob) {
+      var prim = LAB.bodies[0];
+      for (var k = 1; k < LAB.bodies.length; k++) if (LAB.bodies[k].m > prim.m) prim = LAB.bodies[k];
+      var hh = '';
+      for (var q = 0; q < LAB.bodies.length; q++) {
+        var bb = LAB.bodies[q]; if (bb === prim) continue;
+        var p = orbitParams(bb, prim, LAB.G); if (!p) continue;
+        var s = '<b>' + bb.n + '</b>：';
+        if (p.a > 0) s += 'a = ' + p.a.toFixed(3) + ' AU · e = ' + p.e.toFixed(3) + ' · i = ' + p.inc.toFixed(1) + '° · T = ' + (p.T > 365 ? (p.T / 365.25).toFixed(2) + ' 年' : p.T.toFixed(2) + ' 天') + ' · 近 ' + (p.a * (1 - p.e)).toFixed(3) + ' / 远 ' + (p.a * (1 + p.e)).toFixed(3) + ' AU';
+        else s += 'a = ' + p.a.toFixed(3) + ' AU（双曲） · e = ' + p.e.toFixed(2) + ' · i = ' + p.inc.toFixed(1) + '°';
+        var rl = rocheLimit(prim, bb);
+        if (isFinite(rl)) {
+          var dd0 = Math.hypot(bb.x - prim.x, bb.y - prim.y, bb.z - prim.z);
+          s += '<br>洛希极限（' + (prim.model === 'bh' ? '潮汐半径' : rocheKind(bb)) + '）' + rl.toFixed(4) + ' AU · 当前 ' + dd0.toFixed(3) + ' AU ' + (dd0 < rl ? '<span style="color:#ff8c8c">⚠ 已进入 → 会解体</span>' : '<span style="color:#8fe38f">✓ 安全</span>');
+        }
+        hh += '<div class="orbitline">' + s + '</div>';
+      }
+      ob.innerHTML = hh || '<div class="note">（相对最大质量天体计算：a、e、i、T、近/远点）</div>';
+    }
+  }
+
+  function syncUI() {
+    var gw = document.getElementById('lab-galv-wrap'); if (gw) gw.style.display = LAB.key === 'solar-system' ? 'block' : 'none';
+    var sel = document.getElementById('lab-preset'); if (sel) sel.value = LAB.key;
+    var pb = document.getElementById('lab-play'); if (pb) pb.textContent = LAB.playing ? '⏸ 暂停' : '▶ 播放';
+    rebuildBodyList(); updateInfo();
+  }
+
+  function openLab() {
+    var p = document.getElementById('labpage'); if (!p) return;
+    p.hidden = false; LAB.open = true;
+    sizeCanvas();
+    if (!LAB.bodies.length) initPreset(LAB.key);
+    syncUI(); draw();
+    if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(loop); }
+  }
+  function closeLab() {
+    var p = document.getElementById('labpage'); if (!p) return;
+    p.hidden = true; LAB.open = false; LAB.playing = false; syncUI();
+  }
+
+  function init() {
+    cv = document.getElementById('labcv'); if (!cv) return;
+    ctx = cv.getContext('2d');
+    var btn = document.getElementById('btn-lab'); if (btn) btn.addEventListener('click', openLab);
+    document.getElementById('lab-close').addEventListener('click', closeLab);
+    document.getElementById('lab-preset').addEventListener('change', function () { initPreset(this.value); syncUI(); draw(); });
+    var galvCb = document.getElementById('lab-galv');
+    if (galvCb) galvCb.addEventListener('change', function () {
+      var on = this.checked;
+      if (LAB.key !== 'solar-system') { this.checked = false; return; }
+      var dv = on ? VGAL : -VGAL;
+      for (var i = 0; i < LAB.bodies.length; i++) LAB.bodies[i].vy += dv;
+      LAB.galv = on;
+      LAB.track = on ? -2 : -1;
+      LAB.E0 = energy(LAB.bodies, LAB.G);
+      LAB.msg = on ? ('已给全部天体加 绕银河公转速度 220 km/s（= ' + VGAL.toFixed(4) + ' AU/天，+y）→ 太阳系整体漂移；自动跟踪 → 系统质心')
+                   : '已取消绕银河公转速度（−y 方向抵消）';
+      view = null; computeView(); syncUI(); draw();
+    });
+    document.getElementById('lab-play').addEventListener('click', function () { LAB.playing = !LAB.playing; syncUI(); });
+    document.getElementById('lab-reset').addEventListener('click', function () { initPreset(LAB.key); syncUI(); draw(); });
+    document.getElementById('lab-speed').addEventListener('input', function () { LAB.speed = +this.value; updateInfo(); });
+
+    document.getElementById('lab-bodies').addEventListener('change', function (e) {
+      var el = e.target;
+      if (!el || !el.classList) return;
+      var i = +el.getAttribute('data-i'); var b = LAB.bodies[i]; if (!b) return;
+      var v = parseFloat(el.value);
+      if (el.classList.contains('labm')) {
+        var mm = v / MASS_UNITS[LAB.munit].f;
+        if (!isFinite(mm) || mm <= 0) { alert('质量要 > 0'); el.value = massText(b.m); return; }
+        b.m = mm;
+        LAB.msg = b.n + ' 质量 → ' + massText(mm) + ' ' + MASS_UNITS[LAB.munit].n + '（已改）';
+      } else if (el.classList.contains('labx')) { if (isFinite(v)) { b.x = v; b.trail = []; } }
+      else if (el.classList.contains('laby')) { if (isFinite(v)) { b.y = v; b.trail = []; } }
+      else if (el.classList.contains('labz')) { if (isFinite(v)) { b.z = v; b.trail = []; } }
+      else if (el.classList.contains('labvx')) { if (isFinite(v)) b.vx = v; }
+      else if (el.classList.contains('labvy')) { if (isFinite(v)) b.vy = v; }
+      else if (el.classList.contains('labvz')) { if (isFinite(v)) b.vz = v; }
+      LAB.E0 = energy(LAB.bodies, LAB.G);
+      syncUI(); draw();
+    });
+    document.getElementById('lab-bodies').addEventListener('click', function (e) {
+      var del = e.target.closest ? e.target.closest('.labdel') : null;
+      if (del) {
+        var i = +del.getAttribute('data-i');
+        LAB.bodies.splice(i, 1);
+        if (LAB.sel === i) LAB.sel = -1; else if (LAB.sel > i) LAB.sel--;
+        if (LAB.track === i) LAB.track = -1; else if (LAB.track > i) LAB.track--;
+        LAB.E0 = energy(LAB.bodies, LAB.G); view = null; computeView(); syncUI(); draw();
+        return;
+      }
+      var row = e.target.closest ? e.target.closest('.labrow') : null;
+      if (row && row.getAttribute('data-row') != null) {
+        LAB.sel = +row.getAttribute('data-row');
+        LAB.msg = '已选中 ' + (LAB.bodies[LAB.sel] ? LAB.bodies[LAB.sel].n : '') + ' → 现在可在画布上拖动它';
+        syncUI(); draw();
+      }
+    });
+
+    var modelSel = document.getElementById('lab-model');
+    LAB.pendingM = (MODELS[modelSel.value] || MODELS.earth).m;
+    document.getElementById('lab-m').value = massText(LAB.pendingM);
+    document.getElementById('lab-munit').textContent = MASS_UNITS[LAB.munit].n;
+    if (modelSel) modelSel.addEventListener('change', function () {
+      var M = MODELS[this.value];
+      if (M && this.value !== 'custom') { LAB.pendingM = M.m; document.getElementById('lab-m').value = massText(LAB.pendingM); }
+    });
+    document.getElementById('lab-m').addEventListener('input', function () {
+      var v = parseFloat(this.value);
+      if (isFinite(v) && v > 0) LAB.pendingM = v / MASS_UNITS[LAB.munit].f;
+    });
+    var unitSel = document.getElementById('lab-unit');
+    if (unitSel) unitSel.addEventListener('change', function () {
+      LAB.munit = this.value;
+      document.getElementById('lab-munit').textContent = MASS_UNITS[LAB.munit].n;
+      document.getElementById('lab-m').value = massText(LAB.pendingM);
+      syncUI(); draw();
+    });
+    var trk = document.getElementById('lab-track');
+    if (trk) trk.addEventListener('change', function () {
+      LAB.track = +this.value;
+      LAB.panx = 0; LAB.pany = 0; view = null; computeView();
+      LAB.msg = LAB.track === -1 ? '取消自动跟踪' : '自动跟踪：' + trackName();
+      syncUI(); draw();
+    });
+    function setViewPreset(yw, pt) {
+      LAB.yaw = yw; LAB.pitch = pt; LAB.panx = 0; LAB.pany = 0; LAB.zoom = 1;
+      view = null; computeView(); draw(); updateInfo();
+    }
+    function setDim(d) {
+      LAB.dim = d;
+      if (d === 2) {
+        for (var i = 0; i < LAB.bodies.length; i++) {
+          var bb = LAB.bodies[i]; bb.z = 0; bb.vz = 0;
+          for (var j = 0; j < bb.trail.length; j++) bb.trail[j][2] = 0;
+        }
+        LAB.yaw = 0; LAB.pitch = 0;
+      } else { LAB.yaw = 0.7; LAB.pitch = 0.5; }
+      LAB.panx = 0; LAB.pany = 0; LAB.zoom = 1; view = null; computeView();
+      var db = document.getElementById('lab-dim'); if (db) db.textContent = d === 2 ? '切到 3D' : '切到 2D';
+      LAB.msg = d === 2 ? '2D 模式：z = 0、vz = 0（俯视；拖空白 = 平移）' : '3D 模式：拖空白 = 旋转视角';
+      syncUI(); draw(); updateInfo();
+    }
+    var dimBtn = document.getElementById('lab-dim');
+    if (dimBtn) dimBtn.addEventListener('click', function () { setDim(LAB.dim === 2 ? 3 : 2); });
+    var vb1;
+    if ((vb1 = document.getElementById('lab-iso'))) vb1.addEventListener('click', function () { if (LAB.dim === 2) { LAB.dim = 3; document.getElementById('lab-dim').textContent = '切到 2D'; } setViewPreset(0.7, 0.5); });
+    if ((vb1 = document.getElementById('lab-top'))) vb1.addEventListener('click', function () { setViewPreset(0, 0); });
+    if ((vb1 = document.getElementById('lab-side'))) vb1.addEventListener('click', function () { if (LAB.dim === 2) { LAB.dim = 3; document.getElementById('lab-dim').textContent = '切到 2D'; } setViewPreset(0, -1.45); });
+    var fitBtn = document.getElementById('lab-fit');
+    if (fitBtn) fitBtn.addEventListener('click', function () { LAB.zoom = 1; LAB.panx = 0; LAB.pany = 0; LAB.yaw = 0.7; LAB.pitch = 0.5; view = null; computeView(); draw(); });
+    var homeBtn = document.getElementById('lab-home');
+    if (homeBtn) homeBtn.addEventListener('click', function () { LAB.zoom = 1; LAB.panx = 0; LAB.pany = 0; LAB.yaw = 0.7; LAB.pitch = 0.5; view = null; computeView(); draw(); });
+
+    function orbitFromAE() {
+      var b = LAB.bodies; if (!b.length) return;
+      var prim = b[0]; for (var i = 1; i < b.length; i++) if (b[i].m > prim.m) prim = b[i];
+      var a = parseFloat(document.getElementById('lab-a').value);
+      var e = parseFloat(document.getElementById('lab-e').value);
+      var incd = parseFloat(document.getElementById('lab-i') ? document.getElementById('lab-i').value : '0'); if (!isFinite(incd)) incd = 0;
+      if (LAB.dim === 2) incd = 0;
+      if (!(a > 0) || !isFinite(e) || e < 0 || e >= 1) { alert('要求 a > 0，0 ≤ e < 1'); return; }
+      var dir = parseFloat(document.getElementById('lab-dir').value) || 1;
+      var x0 = parseFloat(document.getElementById('lab-x').value), y0 = parseFloat(document.getElementById('lab-y').value);
+      if (!isFinite(x0)) x0 = prim.x + a * (1 - e);
+      if (!isFinite(y0)) y0 = prim.y;
+      var dx = x0 - prim.x, dy = y0 - prim.y, rr = Math.hypot(dx, dy);
+      var th = rr > 1e-9 ? Math.atan2(dy, dx) : 0;
+      var rp = a * (1 - e), ic = incd * Math.PI / 180;
+      document.getElementById('lab-x').value = (prim.x + rp * Math.cos(th)).toFixed(4);
+      document.getElementById('lab-y').value = (prim.y + rp * Math.sin(th)).toFixed(4);
+      if (document.getElementById('lab-z')) document.getElementById('lab-z').value = prim.z.toFixed(4);
+      var mu = LAB.G * (prim.m + LAB.pendingM);
+      var v = Math.sqrt(mu * (1 + e) / (a * (1 - e)));
+      document.getElementById('lab-vx').value = (-Math.sin(th) * Math.cos(ic) * v * dir).toFixed(5);
+      document.getElementById('lab-vy').value = (Math.cos(th) * Math.cos(ic) * v * dir).toFixed(5);
+      if (document.getElementById('lab-vz')) document.getElementById('lab-vz').value = (Math.sin(ic) * v * dir).toFixed(5);
+      LAB.msg = '按 a=' + a + ' AU, e=' + e + ', i=' + incd + '°：r_p=' + rp.toFixed(3) + ' AU, v_p=' + v.toFixed(5) + ' AU/天（' + (dir > 0 ? '顺行' : '逆行') + '，沿轨道）';
+      draw();
+    }
+    var orbBtn = document.getElementById('lab-orbit');
+    if (orbBtn) orbBtn.addEventListener('click', orbitFromAE);
+    ['lab-a', 'lab-e', 'lab-i', 'lab-dir'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('change', orbitFromAE);
+    });
+
+    function addAt(x, y, z) {
+      var mv = modelSel ? modelSel.value : 'earth';
+      var M = MODELS[mv] || MODELS.earth;
+      var vx = parseFloat(document.getElementById('lab-vx').value); if (!isFinite(vx)) vx = 0;
+      var vy = parseFloat(document.getElementById('lab-vy').value); if (!isFinite(vy)) vy = 0;
+      var vz = parseFloat(document.getElementById('lab-vz').value); if (!isFinite(vz)) vz = 0;
+      if (LAB.dim === 2) { z = 0; vz = 0; }
+      var mm = LAB.pendingM;
+      if (!isFinite(mm) || mm <= 0) { alert('质量要 > 0'); return; }
+      var label = M.n + ' ' + (LAB.bodies.length + 1);
+      LAB.bodies.push({ n: label, model: mv, m: mm, baseM: mm, r: M.r, x: x, y: y, z: z, vx: vx, vy: vy, vz: vz, c: M.c, trail: [] });
+      LAB.sel = LAB.bodies.length - 1;
+      LAB.E0 = energy(LAB.bodies, LAB.G);
+      syncUI(); draw();
+    }
+
+    document.getElementById('lab-add').addEventListener('click', function () {
+      var x = parseFloat(document.getElementById('lab-x').value), y = parseFloat(document.getElementById('lab-y').value);
+      var z = parseFloat(document.getElementById('lab-z') ? document.getElementById('lab-z').value : '0'); if (!isFinite(z)) z = 0;
+      if (!isFinite(x) || !isFinite(y)) { alert('x / y 要填数字（AU）'); return; }
+      addAt(x, y, z);
+    });
+
+    // ---- 画布交互：拖空白 = 旋转；拖选中天体 = 移动；右键 = 平移；滚轮 = 缩放 ----
+    var drag = null;
+    function hitBody(mx, my) {
+      // 天体重叠时优先「后加入的」（index 更大者）
+      var best = -1;
+      for (var i = 0; i < SP.length; i++) {
+        var d = Math.hypot(SP[i].x - mx, SP[i].y - my);
+        if (d <= Math.max(SP[i].r, 8) + 4 && SP[i].i > best) best = SP[i].i;
+      }
+      return best;
+    }
+    cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    cv.addEventListener('dblclick', function (e) {
+      var r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var hit = hitBody(mx, my);
+      if (hit >= 0) {
+        LAB.sel = hit;
+        if (LAB.track === hit) { LAB.track = -1; LAB.msg = '取消跟踪：' + LAB.bodies[hit].n; }
+        else { LAB.track = hit; LAB.msg = '跟踪天体：' + LAB.bodies[hit].n; }
+      } else {
+        if (LAB.track !== -1) { LAB.track = -1; LAB.msg = '取消跟踪（双击空白）'; }
+        else { LAB.track = -2; LAB.msg = '跟踪系统质心（双击空白）'; }
+      }
+      LAB.panx = 0; LAB.pany = 0; view = null; computeView();
+      syncUI(); draw();
+      e.preventDefault();
+    });
+    cv.addEventListener('pointerdown', function (e) {
+      var r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      if (e.button === 2 || e.shiftKey) { drag = { pan: true, x: e.clientX, y: e.clientY, px: LAB.panx, py: LAB.pany }; cv.setPointerCapture(e.pointerId); return; }
+      var hit = hitBody(mx, my);
+      if (hit >= 0 && hit === LAB.sel) {
+        drag = { body: hit, lx: e.clientX, ly: e.clientY, wasPlaying: LAB.playing };
+        LAB.playing = false; LAB.msg = '拖动 ' + LAB.bodies[hit].n + ' …';
+        cv.style.cursor = 'grabbing';
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (hit >= 0 && hit !== LAB.sel) {
+        LAB.msg = '先在右侧列表点选「' + LAB.bodies[hit].n + '」，再拖动它'; draw(); return;
+      }
+      if (LAB.dim === 2) drag = { pan: true, x: e.clientX, y: e.clientY, px: LAB.panx, py: LAB.pany };
+      else drag = { rot: true, x: e.clientX, y: e.clientY, yaw: LAB.yaw, pitch: LAB.pitch };
+      cv.style.cursor = 'grabbing';
+      cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      if (drag.pan) { LAB.panx = drag.px + e.clientX - drag.x; LAB.pany = drag.py + e.clientY - drag.y; return; }
+      if (drag.rot) {
+        LAB.yaw = drag.yaw + (e.clientX - drag.x) * 0.008;
+        LAB.pitch = Math.max(-1.45, Math.min(1.45, drag.pitch + (e.clientY - drag.y) * 0.008));
+        return;
+      }
+      if (drag.body !== undefined) {
+        var b = LAB.bodies[drag.body]; if (!b) return;
+        if (!view) computeView();
+        var sc = view.base * LAB.zoom;
+        var dxs = e.clientX - drag.lx, dys = e.clientY - drag.ly;
+        drag.lx = e.clientX; drag.ly = e.clientY;
+        var cyw = Math.cos(LAB.yaw), syw = Math.sin(LAB.yaw), cp = Math.cos(LAB.pitch), sp = Math.sin(LAB.pitch);
+        b.x += (dxs * cyw - dys * cp * syw) / sc;
+        b.y += (-dxs * syw - dys * cp * cyw) / sc;
+        b.z += (dys * sp) / sc;
+        b.trail = [];
+        LAB.msg = '拖动 ' + b.n + ' → x=' + b.x.toFixed(3) + ' y=' + b.y.toFixed(3) + ' z=' + b.z.toFixed(3) + ' AU';
+        return;
+      }
+    });
+    cv.addEventListener('pointerup', function (e) {
+      if (!drag) return;
+      if (drag.body !== undefined) {
+        var b = LAB.bodies[drag.body];
+        if (b) { LAB.E0 = energy(LAB.bodies, LAB.G); LAB.msg = b.n + ' 已移动 → x=' + b.x.toFixed(3) + ', y=' + b.y.toFixed(3) + ', z=' + b.z.toFixed(3) + ' AU'; }
+        LAB.playing = !!drag.wasPlaying;
+        syncUI();
+      }
+      drag = null;
+      cv.style.cursor = '';
+    });
+    cv.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var nz = Math.max(0.25, Math.min(60, LAB.zoom * Math.exp(-e.deltaY * 0.0012)));
+      var f = nz / LAB.zoom;
+      LAB.zoom = nz;
+      LAB.panx = mx - W / 2 - (mx - W / 2 - LAB.panx) * f;
+      LAB.pany = my - H / 2 - (my - H / 2 - LAB.pany) * f;
+      updateInfo();
+    }, { passive: false });
+
+    window.addEventListener('resize', function () { if (LAB.open) { sizeCanvas(); view = null; computeView(); draw(); } });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && LAB.open) closeLab(); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
