@@ -36,7 +36,7 @@
     bodies: [], E0: 0, open: false,
     yaw: 0.7, pitch: 0.5, panx: 0, pany: 0, zoom: 1,
     sel: -1, msg: '', merges: 0, munit: 'msun', pendingM: 3.00349e-6, track: -1, dim: 3, galv: false,
-    pred: 0
+    pred: 0, vscale: 1
   };
   window.__lab = LAB;
 
@@ -231,6 +231,17 @@
       if (!isFinite(st[bodyIndex].x) || Math.abs(st[bodyIndex].x) > 1e7) break;
     }
     return pts;
+  }
+  function velocityRef() {
+    var vs = [], i;
+    for (i = 0; i < LAB.bodies.length; i++) {
+      if (i === LAB.sel) continue;
+      var v = Math.hypot(LAB.bodies[i].vx, LAB.bodies[i].vy, LAB.bodies[i].vz);
+      if (v > 1e-12) vs.push(v);
+    }
+    if (!vs.length) return 0.0172;
+    vs.sort(function (a, b) { return a - b; });
+    return vs[Math.floor(vs.length / 2)];
   }
   function getPrediction() {
     var days = +LAB.pred || 0;
@@ -497,10 +508,24 @@
         var hp = proj(selb.x, selb.y, selb.z);
         var hvx1 = selb.vx * cyw - selb.vy * syw, hvy1 = selb.vx * syw + selb.vy * cyw;
         var hvy2 = hvy1 * cp - selb.vz * sp;
-        var hsx = hvx1 * VEL_K, hsy = -hvy2 * VEL_K;
-        var hlen = Math.hypot(hsx, hsy);
-        if (hlen < 26) { if (hlen < 1e-9) { hsx = 26; hsy = 0; } else { hsx = hsx / hlen * 26; hsy = hsy / hlen * 26; } hlen = 26; }
-        velH = { x: hp[0] + hsx, y: hp[1] + hsy, bx: hp[0], by: hp[1] };
+        var hvlen = Math.hypot(hvx1, hvy2);
+        var vmag0 = Math.hypot(selb.vx, selb.vy, selb.vz);
+        var vRef0 = velocityRef();
+        // 自适应线长：0 速 = 24px 把手；v = vRef → 70px；sqrt 压缩（慢速也看得清，快速不被拉爆）
+        // 线长比例 LAB.vscale 可多次 ×/÷1.25 叠加
+        var hsl = Math.max(0.1, Math.min(50, LAB.vscale || 1));
+        var hlen = 24 + 46 * hsl * Math.sqrt(Math.min(vmag0 / vRef0, 400));
+        var hux = hvlen > 1e-9 ? hvx1 / hvlen : 1, huy = hvlen > 1e-9 ? -hvy2 / hvlen : 0;
+        // 不要超出屏幕：沿方向限制到画布内（留 14px 边）
+        var tEdge = 1e9;
+        if (hux > 1e-9) tEdge = Math.min(tEdge, (W - 14 - hp[0]) / hux);
+        if (hux < -1e-9) tEdge = Math.min(tEdge, (14 - hp[0]) / hux);
+        if (huy > 1e-9) tEdge = Math.min(tEdge, (H - 14 - hp[1]) / huy);
+        if (huy < -1e-9) tEdge = Math.min(tEdge, (14 - hp[1]) / huy);
+        var hClamped = hlen > tEdge;
+        if (hClamped) hlen = Math.max(10, tEdge);
+        var hsx = hux * hlen, hsy = huy * hlen;
+        velH = { x: hp[0] + hsx, y: hp[1] + hsy, bx: hp[0], by: hp[1], len: hlen, vref: vRef0, vmag: vmag0, clamped: hClamped };
         ctx.strokeStyle = 'rgba(255,214,120,.95)'; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.moveTo(hp[0], hp[1]); ctx.lineTo(velH.x, velH.y); ctx.stroke();
         var ux2 = hsx / hlen, uy2 = hsy / hlen;
@@ -511,7 +536,9 @@
         ctx.beginPath(); ctx.arc(velH.x, velH.y, 7, 0, 6.2832); ctx.fillStyle = '#ffd27a'; ctx.fill();
         ctx.strokeStyle = '#1a1508'; ctx.lineWidth = 1.5; ctx.stroke();
         ctx.fillStyle = 'rgba(255,228,180,.95)'; ctx.font = '11px "Microsoft YaHei",sans-serif';
-        ctx.fillText('速度 ' + Math.hypot(selb.vx, selb.vy, selb.vz).toFixed(4) + ' AU/天 · 拖圆点改方向/大小', velH.x + 10, velH.y - 9);
+        var ltxt = '速度 ' + vmag0.toFixed(4) + ' AU/天 · 线长 ' + Math.round(hlen) + 'px' + (hClamped ? '（已到屏幕边）' : '') + ' · 比例 ×' + hsl.toFixed(2) + ' · 拖圆点改方向/大小';
+        var ltx = Math.min(W - 40, Math.max(20, velH.x + 10) ); if (velH.x > W - 420) ltx = Math.max(8, velH.x - 400);
+        ctx.fillText(ltxt, ltx, velH.y - 9);
       }
       // 轨迹
       ctx.lineWidth = 0.8;
@@ -885,6 +912,12 @@
     var predOn = document.getElementById('lab-pred-on');
     if (predSel) predSel.addEventListener('change', function () { if (predOn && predOn.checked) LAB.pred = +this.value || 365; predCache.key = ''; draw(); });
     if (predOn) predOn.addEventListener('change', function () { LAB.pred = this.checked ? (+(predSel ? predSel.value : 365) || 365) : 0; predCache.key = ''; draw(); });
+    var vsVal = document.getElementById('lab-vs-val');
+    function vsShow() { if (vsVal) vsVal.textContent = '×' + (LAB.vscale || 1).toFixed(2); }
+    var vsUp = document.getElementById('lab-vs-up'), vsDown = document.getElementById('lab-vs-down');
+    if (vsUp) vsUp.addEventListener('click', function () { LAB.vscale = Math.min(50, Math.round((LAB.vscale || 1) * 1.25 * 100) / 100); vsShow(); draw(); });
+    if (vsDown) vsDown.addEventListener('click', function () { LAB.vscale = Math.max(0.1, Math.round((LAB.vscale || 1) / 1.25 * 100) / 100); vsShow(); draw(); });
+    vsShow();
     window.__labGetPred = getPrediction; window.__labVelH = function () { return velH; };
     ['lab-a', 'lab-e', 'lab-i', 'lab-dir'].forEach(function (id) {
       var el = document.getElementById(id);
@@ -975,12 +1008,20 @@
       if (drag.vel) {
         var rV = cv.getBoundingClientRect(), mxV = e.clientX - rV.left, myV = e.clientY - rV.top;
         var vb2 = LAB.bodies[LAB.sel]; if (!vb2) return;
-        var a1 = (mxV - drag.bx) / VEL_K, b2v = -(myV - drag.by) / VEL_K;
+        var ddx = mxV - drag.bx, ddy = myV - drag.by, dlen = Math.hypot(ddx, ddy);
+        var vRef2 = velocityRef();
+        // 反解自适应线长：<=24px → 0；否则 |v| = vRef * ((len-24)/46)^2
+        var vsl = Math.max(0.1, Math.min(50, LAB.vscale || 1));
+        var sp2 = dlen <= 24 ? 0 : vRef2 * Math.pow((Math.min(dlen, 24 + 46 * vsl * 30) - 24) / (46 * vsl), 2);
         var cywv = Math.cos(LAB.yaw), sywv = Math.sin(LAB.yaw), cpv = Math.cos(LAB.pitch), spv = Math.sin(LAB.pitch);
-        vb2.vx = a1 * cywv + b2v * sywv * cpv;
-        vb2.vy = -a1 * sywv + b2v * cywv * cpv;
-        vb2.vz = -b2v * spv;
-        if (LAB.dim === 2) vb2.vz = 0;
+        if (sp2 <= 0 || dlen < 1e-9) { vb2.vx = 0; vb2.vy = 0; vb2.vz = 0; }
+        else {
+          var uxr = ddx / dlen, uyr = ddy / dlen, a1 = uxr * sp2, b2v = -uyr * sp2;
+          vb2.vx = a1 * cywv + b2v * sywv * cpv;
+          vb2.vy = -a1 * sywv + b2v * cywv * cpv;
+          vb2.vz = -b2v * spv;
+          if (LAB.dim === 2) vb2.vz = 0;
+        }
         vb2.trail = [];
         LAB.E0 = energy(LAB.bodies, LAB.G);
         LAB.msg = vb2.n + ' 速度 → vx=' + vb2.vx.toFixed(5) + ' vy=' + vb2.vy.toFixed(5) + ' vz=' + vb2.vz.toFixed(5) + ' AU/天（|v|=' + Math.hypot(vb2.vx, vb2.vy, vb2.vz).toFixed(5) + '）';
