@@ -36,7 +36,7 @@
     bodies: [], E0: 0, open: false,
     yaw: 0.7, pitch: 0.5, panx: 0, pany: 0, zoom: 1,
     sel: -1, msg: '', merges: 0, munit: 'msun', pendingM: 3.00349e-6, track: -1, dim: 3, galv: false,
-    pred: 365
+    pred: 0
   };
   window.__lab = LAB;
 
@@ -294,6 +294,7 @@
     LAB.E0 = energy(LAB.bodies, LAB.G);
     LAB.zoom = 1; LAB.panx = 0; LAB.pany = 0; LAB.yaw = 0.7; LAB.pitch = 0.5;
     LAB.merges = 0; LAB.msg = ''; LAB.sel = -1; LAB.track = -1; LAB.galv = false;
+    LAB.pred = 0; var po0 = document.getElementById('lab-pred-on'); if (po0) po0.checked = false; var ps0 = document.getElementById('lab-pred'); if (ps0) ps0.value = '365';
     if (key === 'custom') { ['lab-vx', 'lab-vy', 'lab-vz', 'lab-x', 'lab-y', 'lab-z'].forEach(function (id) { var el = document.getElementById(id); if (el) el.value = '0'; }); predCache.key = ''; }
     var gcb = document.getElementById('lab-galv'); if (gcb) gcb.checked = false;
     view = null;
@@ -483,12 +484,12 @@
         var ppts = getPrediction();
         if (ppts && ppts.length > 1) {
           ctx.save();
-          ctx.setLineDash([5, 5]); ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(255,214,120,.8)';
+          ctx.setLineDash([3, 4]); ctx.lineWidth = 1.0; ctx.strokeStyle = 'rgba(255,214,120,.62)';
           ctx.beginPath();
           for (j = 0; j < ppts.length; j++) { var pq = proj(ppts[j][0], ppts[j][1], ppts[j][2]); if (!j) ctx.moveTo(pq[0], pq[1]); else ctx.lineTo(pq[0], pq[1]); }
           ctx.stroke(); ctx.restore();
           var pe = proj(ppts[ppts.length - 1][0], ppts[ppts.length - 1][1], ppts[ppts.length - 1][2]);
-          ctx.beginPath(); ctx.arc(pe[0], pe[1], 3, 0, 6.2832); ctx.fillStyle = 'rgba(255,214,120,.9)'; ctx.fill();
+          ctx.beginPath(); ctx.arc(pe[0], pe[1], 2.2, 0, 6.2832); ctx.fillStyle = 'rgba(255,214,120,.8)'; ctx.fill();
           ctx.fillStyle = 'rgba(255,214,120,.85)'; ctx.font = '11px "Microsoft YaHei",sans-serif';
           ctx.fillText('预测 ' + (+LAB.pred >= 365 ? ((+LAB.pred) / 365).toFixed(0) + ' 年' : LAB.pred + ' 天'), pe[0] + 6, pe[1] - 5);
         }
@@ -513,7 +514,7 @@
         ctx.fillText('速度 ' + Math.hypot(selb.vx, selb.vy, selb.vz).toFixed(4) + ' AU/天 · 拖圆点改方向/大小', velH.x + 10, velH.y - 9);
       }
       // 轨迹
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 0.8;
       for (i = 0; i < b.length; i++) {
         var tr = b[i].trail; if (tr.length < 2) continue;
         ctx.strokeStyle = hexA(b[i].c, 0.42); ctx.beginPath();
@@ -881,7 +882,9 @@
     var orbApply = document.getElementById('lab-orbit-apply');
     if (orbApply) orbApply.addEventListener('click', orbitApplySelected);
     var predSel = document.getElementById('lab-pred');
-    if (predSel) predSel.addEventListener('change', function () { LAB.pred = +this.value; predCache.key = ''; draw(); });
+    var predOn = document.getElementById('lab-pred-on');
+    if (predSel) predSel.addEventListener('change', function () { if (predOn && predOn.checked) LAB.pred = +this.value || 365; predCache.key = ''; draw(); });
+    if (predOn) predOn.addEventListener('change', function () { LAB.pred = this.checked ? (+(predSel ? predSel.value : 365) || 365) : 0; predCache.key = ''; draw(); });
     window.__labGetPred = getPrediction; window.__labVelH = function () { return velH; };
     ['lab-a', 'lab-e', 'lab-i', 'lab-dir'].forEach(function (id) {
       var el = document.getElementById(id);
