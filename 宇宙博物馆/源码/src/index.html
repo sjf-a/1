@@ -577,6 +577,7 @@ body.v-sky #toggles .chip[data-key=orbits], body.v-sky #toggles .chip[data-key=b
         <div class="labrow"><button id="lab-dim" class="chip">切到 2D</button><span style="font-size:11px;color:#8fa5c8">2D = 俯视 · z 全为 0</span></div>
         <label class="labf" id="lab-galv-wrap" style="display:none"><input type="checkbox" id="lab-galv"> 启用太阳系公转速度（绕银河 220 km/s）</label>
         <label class="labf">速度 <input type="range" id="lab-speed" min="1" max="300" value="8"> 步/帧</label>
+        <label class="labf">预测轨道 <select id="lab-pred"><option value="365">1 年</option><option value="1095">3 年</option><option value="3650">10 年</option><option value="0">关</option></select> <span style="font-size:11px;color:#8fa5c8">选中天体 · 实时虚线</span></label>
         <label class="labf">自动跟踪 <select id="lab-track"><option value="-1">不跟踪</option><option value="-2">系统质心（质心）</option></select></label>
         <label class="labf">质量单位 <select id="lab-unit">
           <option value="msun">M☉（相对太阳）</option>
@@ -612,9 +613,11 @@ body.v-sky #toggles .chip[data-key=orbits], body.v-sky #toggles .chip[data-key=b
           <label>方向<select id="lab-dir"><option value="1">顺行（默认）</option><option value="-1">逆行</option></select></label>
         </div>
         <button id="lab-orbit" class="chip" style="width:100%;margin-top:4px">按 a / e 算初始速度（沿轨道）</button>
+        <button id="lab-orbit-apply" class="chip" style="width:100%;margin-top:4px">把 a / e / i 应用到选中的天体</button>
         <button id="lab-add" class="chip" style="width:100%;margin-top:4px">添加</button>
         <p class="note">3D N体 · 四阶 Yoshida 辛积分 · 单位 AU/天/太阳质量 · 真实物理量 · 碰撞（距离<半径和）→ 动量守恒合并 · 洛希极限 → 潮汐解体（流体 2.44 / 刚体 1.26）</p>
         <p class="note">3D 模拟：拖空白 = 旋转视角；滚轮 = 以指针为中心缩放；右键拖（或 Shift 拖）= 平移；先在右侧列表点选天体 → 才能拖它（其他天体不动）；添加用右侧「添加」。</p>
+        <p class="note">选中天体后：<b>拖黄色速度把手</b> → 自由改速度方向 / 大小（实时）；<b>虚线</b> = 未来预测轨道（1/3/10 年，可关）；数字输入框照常可改（改完 E0 重算）。</p>
         <p class="note">改完天体后点「重置」会用新初值重算（E0 也重算）。</p>
       </div>
     </div>
