@@ -904,6 +904,14 @@
       var v = Math.hypot(vxp, vyp), ic = incd * Math.PI / 180;
       return { vx: vxp * Math.cos(ic), vy: vyp * Math.cos(ic), vz: Math.sin(ic) * v * sgn, v: v, rr: rr, rp: rp, ra: ra };
     }
+    // 旧行为（勾选「改位置」时）：把位置改到近点 r_p = a(1−e)（方向沿当前方位角），给近点速度
+    function apsisState(dx, dy, a, e, mu, dir, incd) {
+      var rr = Math.hypot(dx, dy), th = rr > 1e-9 ? Math.atan2(dy, dx) : 0;
+      var rp = a * (1 - e), ic = incd * Math.PI / 180;
+      var v = Math.sqrt(mu * (1 + e) / (a * (1 - e)));
+      return { rp: rp, th: th, v: v, x: rp * Math.cos(th), y: rp * Math.sin(th),
+               vx: -Math.sin(th) * Math.cos(ic) * v * dir, vy: Math.cos(th) * Math.cos(ic) * v * dir, vz: Math.sin(ic) * v * dir };
+    }
     function orbitFromAE() {
       var b = LAB.bodies; if (!b.length) return;
       var prim = b[0]; for (var i = 1; i < b.length; i++) if (b[i].m > prim.m) prim = b[i];
@@ -918,9 +926,22 @@
       if (!isFinite(y0)) y0 = prim.y;
       var dx = x0 - prim.x, dy = y0 - prim.y, rr = Math.hypot(dx, dy);
       var mu = LAB.G * (prim.m + LAB.pendingM);
+      var movePos = !!(document.getElementById('lab-orbit-move') && document.getElementById('lab-orbit-move').checked);
+      if (movePos) {
+        var ap = apsisState(dx, dy, a, e, mu, dir, incd);
+        document.getElementById('lab-x').value = (prim.x + ap.x).toFixed(4);
+        document.getElementById('lab-y').value = (prim.y + ap.y).toFixed(4);
+        if (document.getElementById('lab-z')) document.getElementById('lab-z').value = prim.z.toFixed(4);
+        document.getElementById('lab-vx').value = ap.vx.toFixed(5);
+        document.getElementById('lab-vy').value = ap.vy.toFixed(5);
+        if (document.getElementById('lab-vz')) document.getElementById('lab-vz').value = ap.vz.toFixed(5);
+        LAB.msg = '按 a=' + a + ' AU, e=' + e + ', i=' + incd + '°：已移到近点 r_p=' + ap.rp.toFixed(3) + ' AU，v_p=' + ap.v.toFixed(5) + ' AU/天（' + (dir > 0 ? '顺行' : '逆行') + '，改位置）';
+        draw();
+        return;
+      }
       var sol = velFromAE(dx, dy, a, e, mu, dir, incd);
       if (!sol) {
-        alert('当前位置 r = ' + rr.toFixed(3) + ' AU 不在 a=' + a + ', e=' + e + ' 的椭圆范围 [' + (a * (1 - e)).toFixed(3) + ', ' + (a * (1 + e)).toFixed(3) + '] AU 内。\n位置不变：请改 a / e，或把 x / y 改到该范围内。');
+        alert('当前位置 r = ' + rr.toFixed(3) + ' AU 不在 a=' + a + ', e=' + e + ' 的椭圆范围 [' + (a * (1 - e)).toFixed(3) + ', ' + (a * (1 + e)).toFixed(3) + '] AU 内。\n位置不变：请改 a / e，或把 x / y 改到该范围内（或勾选「改位置」）。');
         return;
       }
       // 不改 x / y / z（初始位置保持）——只把按 a/e 算出的速度填进 vx/vy/vz
@@ -947,9 +968,19 @@
       var dir = parseFloat(document.getElementById('lab-dir').value) || 1;
       var dx = me.x - prim.x, dy = me.y - prim.y, rr = Math.hypot(dx, dy);
       var mu = LAB.G * (prim.m + me.m);
+      var movePos = !!(document.getElementById('lab-orbit-move') && document.getElementById('lab-orbit-move').checked);
+      if (movePos) {
+        var ap = apsisState(dx, dy, a, e, mu, dir, incd);
+        me.x = prim.x + ap.x; me.y = prim.y + ap.y; me.z = prim.z;
+        me.vx = ap.vx; me.vy = ap.vy; me.vz = ap.vz;
+        me.trail = []; LAB.E0 = energy(LAB.bodies, LAB.G);
+        LAB.msg = me.n + ' ← 按 a=' + a + ' AU, e=' + e + ', i=' + incd + '°（已移到近点 r_p=' + ap.rp.toFixed(3) + ' AU · v_p=' + ap.v.toFixed(5) + ' AU/天 · ' + (dir > 0 ? '顺行' : '逆行') + '）';
+        syncUI(); draw();
+        return;
+      }
       var sol = velFromAE(dx, dy, a, e, mu, dir, incd);
       if (!sol) {
-        alert(me.n + ' 当前位置 r = ' + rr.toFixed(4) + ' AU 不在 a=' + a + ', e=' + e + ' 的椭圆范围 [' + (a * (1 - e)).toFixed(3) + ', ' + (a * (1 + e)).toFixed(3) + '] AU 内。\n位置不变：请改 a / e，或先拖到合适位置。');
+        alert(me.n + ' 当前位置 r = ' + rr.toFixed(4) + ' AU 不在 a=' + a + ', e=' + e + ' 的椭圆范围 [' + (a * (1 - e)).toFixed(3) + ', ' + (a * (1 + e)).toFixed(3) + '] AU 内。\n位置不变：请改 a / e，或先拖到合适位置（或勾选「改位置」）。');
         return;
       }
       // 不改位置（x/y/z 保持）——按当前位置套 a/e/i 求速度

@@ -759,9 +759,8 @@
         var kk = 1 - 1 / f;
         var Au = kk * ua, Bu = kk * ub;
         var mdx = Au * cyw + Bu * syw * cp, mdy = -Au * syw + Bu * cyw * cp, mdz = -Bu * sp;
-        GAL.sx0 = Math.max(-8, Math.min(8, GAL.sx0 + mdx));
-        GAL.sy0 = Math.max(-8, Math.min(8, GAL.sy0 + mdy));
-        GAL.sz0 = Math.max(-5, Math.min(5, GAL.sz0 + mdz));   // 中心限幅：数据半径 ~6 kpc，别让锚点缩放把视野甩到数据外
+        // 不做硬限幅：硬限幅会破坏锚点缩放的可逆性（缩小后再放大回不到原处）→ 去掉限幅，缩/放互为逆运算
+        GAL.sx0 += mdx; GAL.sy0 += mdy; GAL.sz0 += mdz;
         if (Math.abs(Au) + Math.abs(Bu) > 1e-12) GAL.focusName = (GAL.sx0 === 0 && GAL.sy0 === 0 && GAL.sz0 === 0) ? '太阳' : '自由视角';
         GAL.szoom = z2;
         drawSky3D(); skyViewInfo();
