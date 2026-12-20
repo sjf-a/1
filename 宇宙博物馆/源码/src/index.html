@@ -543,7 +543,7 @@ body.v-sky #toggles .chip[data-key=orbits], body.v-sky #toggles .chip[data-key=b
     <div id="gal-tabs"><button id="galt-1" class="chip on">① Gaia 3D 星图（1000 万颗）</button><button id="galt-2" class="chip">② 银河系 · 太阳轨道</button><span style="font-size:11px;color:#8fa5c8;margin-left:8px">两个视图二选一打开，点按钮切换 · Esc / Backspace = 取消聚焦</span></div>
     <div id="galwrap">
       <div class="galcol" id="galcol1" style="flex:1.25">
-        <div class="galh">① Gaia DR3 3D 星图（全精度 float32 · 可旋转）· <span id="gal-n">…</span> 颗 + 编号天体（OpenNGC 全表）<span style="color:#8fa5c8;font-weight:400">· 单击选中 · 双击聚焦</span></div>
+        <div class="galh">① Gaia DR3 3D 星图（全精度 float32 · 可旋转）· <span id="gal-n">…</span> 颗 + 编号天体（OpenNGC 全表）<span style="color:#8fa5c8;font-weight:400">· 单击选中 · 双击聚焦 · 滚轮以鼠标为锚点缩放</span></div>
         <div class="galcvwrap"><canvas id="galcv1"></canvas><div id="gal-tip"></div></div>
         <div class="galctl"><button id="gal-zin" class="chip">＋放大</button><button id="gal-zout" class="chip">－缩小</button><button id="gal-home" class="chip" title="取消聚焦，回到太阳（Esc / Backspace）">取消聚焦</button><button id="gal-pos" class="chip" title="回位：回到默认视角（太阳居中 · 缩放 ×1 · 默认朝向）">回位</button><span id="gal-viewinfo" style="color:#8fa5c8;font-size:11px"></span></div>
       </div>
@@ -616,8 +616,8 @@ body.v-sky #toggles .chip[data-key=orbits], body.v-sky #toggles .chip[data-key=b
           <label>i（°，轨道倾角）<input id="lab-i" value="0"></label>
           <label>方向<select id="lab-dir"><option value="1">顺行（默认）</option><option value="-1">逆行</option></select></label>
         </div>
-        <button id="lab-orbit" class="chip" style="width:100%;margin-top:4px">按 a / e 算初始速度（沿轨道）</button>
-        <button id="lab-orbit-apply" class="chip" style="width:100%;margin-top:4px">把 a / e / i 应用到选中的天体</button>
+        <button id="lab-orbit" class="chip" style="width:100%;margin-top:4px" title="按 a/e 用 vis-viva 在当前位置算速度，不改 x/y/z">按 a / e 算初始速度（不改位置）</button>
+        <button id="lab-orbit-apply" class="chip" style="width:100%;margin-top:4px" title="在选中天体的当前位置按 a/e/i 算速度，不改位置">把 a / e / i 应用到选中的天体（不改位置）</button>
         <button id="lab-add" class="chip" style="width:100%;margin-top:4px">添加</button>
         <p class="note">3D N体 · 四阶 Yoshida 辛积分 · 单位 AU/天/太阳质量 · 真实物理量 · 碰撞（距离<半径和）→ 动量守恒合并 · 洛希极限 → 潮汐解体（流体 2.44 / 刚体 1.26）</p>
         <p class="note">3D 模拟：拖空白 = 旋转视角；滚轮 = 以指针为中心缩放；右键拖（或 Shift 拖）= 平移；先在右侧列表点选天体 → 才能拖它（其他天体不动）；添加用右侧「添加」。</p>

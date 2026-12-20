@@ -486,6 +486,7 @@ function Renderer(canvas) {
   var sphereIB = gl.createBuffer();
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereIB); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ((segW + 1) * (segH + 1) > 65535) ? new Uint32Array(idx) : new Uint16Array(idx), gl.STATIC_DRAW);
   var sphereCount = idx.length;
+  var sphereIdxType = ((segW + 1) * (segH + 1) > 65535) ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;   // 索引缓冲是 Uint32 时必须用 UNSIGNED_INT
 
   // 环网格（本体 x–y 平面内的圆环，内、外半径为 1 和 2.4，之后按比例缩放）
   var rp = [], rs = 160, k;
@@ -818,7 +819,7 @@ function Renderer(canvas) {
     // 只画正面：从地球看 / 星图 时 near 很小，远处天体的深度已经量化成同一档，深度测试无法区分前后；
     // 背面三角形按绘制顺序会盖到正面上（黑斑/暗楔）。凸球体剔掉背面后每个像素只剩一个面，顺序无关。
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
-    gl.drawElements(gl.TRIANGLES, sphereCount, gl.UNSIGNED_SHORT, 0);
+    gl.drawElements(gl.TRIANGLES, sphereCount, sphereIdxType, 0);
     gl.disable(gl.CULL_FACE);
     gl.disableVertexAttribArray(0);
   };
@@ -841,7 +842,7 @@ function Renderer(canvas) {
     gl.bindBuffer(gl.ARRAY_BUFFER, sphereVB); attr(0, 3, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereIB);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
-    gl.drawElements(gl.TRIANGLES, sphereCount, gl.UNSIGNED_SHORT, 0);
+    gl.drawElements(gl.TRIANGLES, sphereCount, sphereIdxType, 0);
     gl.disable(gl.CULL_FACE);
     gl.disableVertexAttribArray(0);
   };

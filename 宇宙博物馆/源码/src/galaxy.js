@@ -106,7 +106,7 @@
     if (!GAL.buf) return;
     var arr = new Float32Array(GAL.buf);
     var n = Math.floor(arr.length / 4);
-    SX3 = { arr: arr, n: n };
+    SX3 = { arr: arr, n: n }; window.__sky3 = SX3;
     GAL.dso3 = [];
     for (var i = 0; i < DSO2.length; i++) {
       var o = DSO2[i], g = toGal(o.ra, o.dec), ll = g[0], bb = g[1];
@@ -118,6 +118,8 @@
     if (window.__skyViewInfo) window.__skyViewInfo();
   }
 
+  // 亮度权重：越亮 → 显示越大越不透明；点击时「距离 ÷ 权重」优先命中亮星
+  function starW(m) { return m <= 6 ? 4 : m <= 9 ? 3 : m <= 12 ? 2.2 : m <= 15 ? 1.5 : m <= 18 ? 1.0 : 0.7; }
   function drawSky3D() {
     if (!cx1) return;
     cx1.fillStyle = '#04070f'; cx1.fillRect(0, 0, W1, H1);
@@ -174,9 +176,9 @@
         var yh2 = yh1 * cp - wzh * sp;
         var pxh = cx + xh1 * scale, pyh = cy - yh2 * scale;
         if (pxh < -3 || pxh > bw + 3 || pyh < -3 || pyh > bh + 3) continue;
-        var mgv = arr[j5 + 3];
-        var radh = mgv < 8 ? 2.8 : (mgv < 12 ? 1.9 : 1.2);
-        cx1.globalAlpha = mgv < 10 ? 0.95 : (mgv < 14 ? 0.7 : 0.45);
+        var mgv = arr[j5 + 3], wv = starW(mgv);
+        var radh = 0.8 + 0.72 * wv;
+        cx1.globalAlpha = Math.min(1, 0.28 + 0.19 * wv);
         cx1.beginPath(); cx1.arc(pxh, pyh, radh, 0, 6.2832); cx1.fill();
       }
       cx1.globalAlpha = 1;
@@ -245,7 +247,7 @@
     }
     for (i = 0; i < starMk.length; i++) {
       var so2 = starMk[i].o;
-      if (GAL.szoom >= 20 && GAL.sel !== -(i + 1)) continue;
+      if (GAL.szoom >= 20 && GAL.sel !== -(starMk[i].si + 1)) continue;
       if (!so2.desc) continue;
       cx1.fillStyle = 'rgba(255,230,170,.88)'; cx1.font = '11px "Microsoft YaHei",sans-serif';
       cx1.fillText(so2.zh ? (so2.zh + ' ' + so2.n) : so2.n, starMk[i].x + 5, starMk[i].y - 5);
@@ -467,7 +469,8 @@
   }
   function openEntry(di, doFocus) {
     var o = DSO2[di]; if (!o) return;
-    GAL.sel = di; GAL.selGaia = -1; GAL.focusName = o.n;
+    GAL.sel = di; GAL.selGaia = -1;
+    if (doFocus) GAL.focusName = o.n;
     if (doFocus && GAL.dso3 && GAL.dso3[di]) { var q3 = GAL.dso3[di]; GAL.sx0 = q3.x; GAL.sy0 = q3.y; GAL.sz0 = q3.z; GAL.szoom = Math.max(GAL.szoom, 30); }
     drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
     var key = o.n.split(' ')[0], info = DESCS[key] || {};
@@ -580,8 +583,8 @@
 
   function openStarEntry(si, doFocus) {
     var o = STARSN[si]; if (!o) return;
-    GAL.sel = -(si + 1); GAL.selGaia = -1; GAL.focusName = (o.zh ? o.zh + ' ' : '') + o.n;
-    if (doFocus) { GAL.sx0 = o.x; GAL.sy0 = o.y; GAL.sz0 = o.z; GAL.szoom = Math.max(GAL.szoom, 40); }
+    GAL.sel = -(si + 1); GAL.selGaia = -1;
+    if (doFocus) { GAL.focusName = (o.zh ? o.zh + ' ' : '') + o.n; GAL.sx0 = o.x; GAL.sy0 = o.y; GAL.sz0 = o.z; GAL.szoom = Math.max(GAL.szoom, 40); }
     drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
     var h = '';
     h += '<div class="ge-type">恒星 · ' + (CON_ZH[o.con] || (o.con ? o.con + '座' : '')) + '</div>';
@@ -622,6 +625,8 @@
     document.getElementById('gal-speed').addEventListener('input', function () { GAL.speed = +this.value; });
     document.addEventListener('keydown', function (e) {
       if (!GAL.open) return;
+      var tg = e.target;
+      if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable)) return;   // 输入框里 Backspace/Esc 不抢
       var focused = (GAL.sx0 || GAL.sy0 || GAL.sz0 || GAL.sel !== -1 || GAL.selGaia >= 0 || GAL.szoom !== 1);
       if (e.key === 'Escape' || e.key === 'Backspace') {
         if (focused) { homeSky(); e.preventDefault(); return; }
@@ -742,8 +747,25 @@
     });
     cv1.addEventListener('wheel', function (e) {
       e.preventDefault();
-      GAL.szoom = Math.max(0.25, Math.min(1000000, GAL.szoom * Math.exp(-e.deltaY * 0.0022)));
-      drawSky3D();
+      var rw = cv1.getBoundingClientRect(), wmx = e.clientX - rw.left, wmy = e.clientY - rw.top;
+      var f = Math.exp(-e.deltaY * 0.0022);
+      var z2 = Math.max(0.25, Math.min(1000000, GAL.szoom * f));
+      f = z2 / GAL.szoom;
+      if (f !== 1) {
+        // 以鼠标为锚点缩放：让鼠标正下方那个点缩放前后停在原地
+        var scale0 = Math.min(W1, H1) * 0.42 / 3.2 * GAL.szoom;
+        var cyw = Math.cos(GAL.syaw), syw = Math.sin(GAL.syaw), cp = Math.cos(GAL.spitch), sp = Math.sin(GAL.spitch);
+        var ua = (wmx - W1 / 2) / scale0, ub = -(wmy - H1 / 2) / scale0;
+        var kk = 1 - 1 / f;
+        var Au = kk * ua, Bu = kk * ub;
+        var mdx = Au * cyw + Bu * syw * cp, mdy = -Au * syw + Bu * cyw * cp, mdz = -Bu * sp;
+        GAL.sx0 = Math.max(-8, Math.min(8, GAL.sx0 + mdx));
+        GAL.sy0 = Math.max(-8, Math.min(8, GAL.sy0 + mdy));
+        GAL.sz0 = Math.max(-5, Math.min(5, GAL.sz0 + mdz));   // 中心限幅：数据半径 ~6 kpc，别让锚点缩放把视野甩到数据外
+        if (Math.abs(Au) + Math.abs(Bu) > 1e-12) GAL.focusName = (GAL.sx0 === 0 && GAL.sy0 === 0 && GAL.sz0 === 0) ? '太阳' : '自由视角';
+        GAL.szoom = z2;
+        drawSky3D(); skyViewInfo();
+      }
     }, { passive: false });
 
     // hover tooltip
@@ -794,16 +816,18 @@
       if (!SX3) return -1;
       var arr2 = SX3.arr, n2 = SX3.n, sc2 = Math.min(W1, H1) * 0.42 / 3.2 * GAL.szoom;
       var cyw2 = Math.cos(GAL.syaw), syw2 = Math.sin(GAL.syaw), cp2 = Math.cos(GAL.spitch), sp2 = Math.sin(GAL.spitch);
-      var cxa = W1 / 2, cya = H1 / 2, bi = -1, bdd = 12;
+      var cxa = W1 / 2, cya = H1 / 2, bi = -1, bdd = 1e9;
       for (var q = 0; q < n2; q++) {
         var j4q = q * 4;
         var wq = arr2[j4q] - GAL.sx0, vq = arr2[j4q + 1] - GAL.sy0, uq = arr2[j4q + 2] - GAL.sz0;
         var a1q = wq * cyw2 - vq * syw2, b1q = wq * syw2 + vq * cyw2;
         var b2q = b1q * cp2 - uq * sp2;
         var pxq = cxa + a1q * sc2, pyq = cya - b2q * sc2;
-        if (pxq < mx - 12 || pxq > mx + 12 || pyq < my - 12 || pyq > my + 12) continue;
+        if (pxq < mx - 14 || pxq > mx + 14 || pyq < my - 14 || pyq > my + 14) continue;
         var dq = Math.hypot(pxq - mx, pyq - my);
-        if (dq < bdd) { bdd = dq; bi = q; }
+        if (dq > 14) continue;                // 真·圆形 14px 窗口（方形四角最远 19.8px）
+        var sq = dq / starW(arr2[j4q + 3]);   // 亮度加权：亮星更容易被点中
+        if (sq < bdd) { bdd = sq; bi = q; }
       }
       return bi;
     }
@@ -812,8 +836,8 @@
       var j4b = bi * 4, gx = arr2[j4b], gy = arr2[j4b + 1], gz = arr2[j4b + 2], gm = arr2[j4b + 3];
       var gd = Math.sqrt(gx * gx + gy * gy + gz * gz);
       var gl = (Math.atan2(gy, gx) * 180 / Math.PI + 360) % 360, gb = Math.asin(gz / (gd || 1)) * 180 / Math.PI;
-      if (doFocus) { GAL.sx0 = gx; GAL.sy0 = gy; GAL.sz0 = gz; GAL.szoom = Math.max(GAL.szoom, 30); }
-      GAL.sel = -1; GAL.selGaia = bi; GAL.focusName = 'Gaia 抽样 #' + (bi + 1); drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
+      if (doFocus) { GAL.sx0 = gx; GAL.sy0 = gy; GAL.sz0 = gz; GAL.szoom = Math.max(GAL.szoom, 30); GAL.focusName = 'Gaia 抽样 #' + (bi + 1); }
+      GAL.sel = -1; GAL.selGaia = bi; drawSky3D(); if (window.__skyViewInfo) window.__skyViewInfo();
       var hh = '<div class="ge-type">恒星 · Gaia DR3 抽样</div><h3>编号 #' + (bi + 1) + '</h3>';
       hh += '<div class="ge-desc" style="color:#8fa5c8">暂无词条 · 编号 <b style="color:#cfe0f5">Gaia 抽样 #' + (bi + 1) + '</b></div>';
       hh += '<table><tr><td>距离</td><td>≈ ' + (gd * 1000).toFixed(0) + ' pc（' + (gd * 3261.6).toFixed(0) + ' 光年）</td></tr>';
@@ -825,21 +849,54 @@
       var boxb = document.getElementById('galentry'); if (boxb) boxb.hidden = false;
     }
     // 单击 = 选中（词条 + 选中框，视角不动）；双击 = 聚焦（居中 + 放大）
+    // 双击第二击可能落在刚弹出的词条面板上（盖住 canvas）→ document 级 dblclick + 上次单击缓存（命中对象直接复用）
+    var lastClick = null;
     cv1.addEventListener('click', function (e) {
       if (GAL.suppressClick) { GAL.suppressClick = false; return; }
       var r = cv1.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      if (lastClick && Math.abs(mx - lastClick.mx) < 8 && Math.abs(my - lastClick.my) < 8 && (e.detail >= 2 || e.timeStamp - lastClick.t < 600)) return;   // 双击的第二击：交给 dblclick，不再重复扫描
       var hit = nearestObj(mx, my);
-      if (hit) { if (hit.k === 'star') openStarEntry(hit.si, false); else openEntry(hit.di, false); return; }
+      if (hit) {
+        lastClick = hit.k === 'star' ? { t: e.timeStamp, mx: mx, my: my, kind: 'star', si: hit.si } : { t: e.timeStamp, mx: mx, my: my, kind: 'dso', di: hit.di };
+        if (hit.k === 'star') openStarEntry(hit.si, false); else openEntry(hit.di, false);
+        return;
+      }
       var bi = findGaiaAt(mx, my);
-      if (bi >= 0) { showGaiaStar(bi, false); return; }
+      if (bi >= 0) { lastClick = { t: e.timeStamp, mx: mx, my: my, kind: 'gaia', bi: bi }; showGaiaStar(bi, false); return; }
+      lastClick = null;
       var b = document.getElementById('galentry'); if (b) b.hidden = true; GAL.sel = -1; GAL.selGaia = -1; drawSky3D();
     });
-    cv1.addEventListener('dblclick', function (e) {
+    document.addEventListener('dblclick', function (e) {
+      if (!GAL.open || (GAL.tab || 0) !== 0) return;
       var r = cv1.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var lc = lastClick;
+      if (lc && Math.abs(mx - lc.mx) < 16 && Math.abs(my - lc.my) < 16) {
+        lastClick = null;
+        if (lc.kind === 'star') openStarEntry(lc.si, true);
+        else if (lc.kind === 'dso') openEntry(lc.di, true);
+        else if (lc.kind === 'gaia') showGaiaStar(lc.bi, true);
+        return;
+      }
+      if (e.target !== cv1) return;       // 在面板 / 按钮上双击：不聚焦
+      lastClick = null;
       var hit = nearestObj(mx, my);
       if (hit) { if (hit.k === 'star') openStarEntry(hit.si, true); else openEntry(hit.di, true); return; }
       var bi = findGaiaAt(mx, my);
       if (bi >= 0) showGaiaStar(bi, true);
+    });
+    // 若浏览器不把「画布点击 → 词条面板点击」当成 dblclick（目标不同），用 document 的 click 兜底：同一位置 700ms 内再次单击 = 双击聚焦
+    document.addEventListener('click', function (e) {
+      if (e.target === cv1) return;
+      if (!GAL.open || (GAL.tab || 0) !== 0) return;
+      var lc = lastClick; if (!lc) return;
+      var r = cv1.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      var samePt = Math.abs(mx - lc.mx) < 16 && Math.abs(my - lc.my) < 16;
+      if (samePt && (e.detail >= 2 || e.timeStamp - lc.t < 800)) {   // 第二击落在面板上：detail=2 或 时间窗内同一点
+        lastClick = null;
+        if (lc.kind === 'star') openStarEntry(lc.si, true);
+        else if (lc.kind === 'dso') openEntry(lc.di, true);
+        else if (lc.kind === 'gaia') showGaiaStar(lc.bi, true);
+      }
     });
 
     var gex = document.getElementById('galentry-x');
