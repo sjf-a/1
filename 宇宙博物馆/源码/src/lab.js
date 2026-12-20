@@ -30,9 +30,9 @@
 
   var velH = null;   // 选中天体的速度把手位置（屏幕坐标）
   var VEL_K = 4000;   // 速度 → 屏幕像素：1 AU/天 = 4000 px（地球 0.0172 → 69 px）
-  var predCache = { key: '', t: 0, pts: null };
+  var predCache = { key: '', t: 0, pts: null, cost: 0 };
   var LAB = {
-    key: 'sun-earth', G: G_AU, dt: 0.02, t: 0, playing: false, speed: 8,
+    key: 'sun-earth', G: G_AU, dt: 0.02, t: 0, playing: false, speed: 8, prec: 1, ord: 6,
     bodies: [], E0: 0, open: false,
     yaw: 0.7, pitch: 0.5, panx: 0, pany: 0, zoom: 1,
     sel: -1, msg: '', merges: 0, munit: 'msun', pendingM: 3.00349e-6, track: -1, dim: 3, galv: false,
@@ -192,19 +192,60 @@
 
   var W1 = 1.0 / (2.0 - Math.pow(2.0, 1.0 / 3.0)), W0 = 1.0 - 2.0 * W1;
   var YC = [W1 / 2, (W1 + W0) / 2, (W1 + W0) / 2, W1 / 2], YD = [W1, W0, W1];
+  // 6 阶 Yoshida（1990 解 A）：YD = [w3,w2,w1,w0,w1,w2,w3]；YC[k] = 相邻 YD 的平均（首尾取半）
+  // 注意顺序：负系数 -1.17768 在中间两侧，错放会静默退化为 4 阶（已由独立脚本验证 p≈5.99）
+  function mkYC(w) { var sn = w.length, c = new Array(sn + 1); c[0] = w[0] / 2; for (var i = 1; i < sn; i++) c[i] = (w[i - 1] + w[i]) / 2; c[sn] = w[sn - 1] / 2; return c; }
+  var YD6 = [0.7845136104775573, 0.23557321335935813, -1.177679984178871, 1.3151863206839112, -1.177679984178871, 0.23557321335935813, 0.7845136104775573];
+  var YC6 = mkYC(YD6);
 
-  function step(dt, G) {
-    var b = LAB.bodies, i, k;
-    if (!b.length) return;
-    for (k = 0; k < 3; k++) {
-      for (i = 0; i < b.length; i++) { b[i].x += YC[k] * dt * b[i].vx; b[i].y += YC[k] * dt * b[i].vy; b[i].z += YC[k] * dt * b[i].vz; }
-      var a = accel(b, G);
-      for (i = 0; i < b.length; i++) { b[i].vx += YD[k] * dt * a[0][i]; b[i].vy += YD[k] * dt * a[1][i]; b[i].vz += YD[k] * dt * a[2][i]; }
+  // 一次 Yoshida 4 阶辛积分步（作用于任意状态数组；天体对象需有 x,y,z,vx,vy,vz,m）—— 主循环与预测轨道共用
+  function yoshida(st, dt, G, ord) {
+    var is6 = (+ord || 4) === 6;
+    var C = is6 ? YC6 : YC, D = is6 ? YD6 : YD, sn = D.length, n = st.length, i, k, c, a;
+    for (k = 0; k < sn; k++) {
+      c = C[k] * dt;
+      for (i = 0; i < n; i++) { st[i].x += c * st[i].vx; st[i].y += c * st[i].vy; st[i].z += c * st[i].vz; }
+      a = accel(st, G);
+      c = D[k] * dt;
+      for (i = 0; i < n; i++) { st[i].vx += c * a[0][i]; st[i].vy += c * a[1][i]; st[i].vz += c * a[2][i]; }
     }
-    for (i = 0; i < b.length; i++) { b[i].x += YC[3] * dt * b[i].vx; b[i].y += YC[3] * dt * b[i].vy; b[i].z += YC[3] * dt * b[i].vz; }
-    LAB.t += dt;
-    collide(G);
-    rocheCheck();
+    c = C[sn] * dt;
+    for (i = 0; i < n; i++) { st[i].x += c * st[i].vx; st[i].y += c * st[i].vy; st[i].z += c * st[i].vz; }
+  }
+  var ADAPT_ETA = 5e-4;   // 4 阶自适应阈值：步长 ≤ eta × 最短两体轨道时标 τ=√(r³/(G(m1+m2)))
+  var ADAPT_ETA6 = 5e-3;  // 6 阶：误差常数小，阈值可放宽 10×（验证：e=.9 彗星 400 天 漂移 1.05e-13 vs 4 阶 1.87e-13）
+  function minTau(G) {     // 当前所有天体对里最短时标（天）：min(轨道时标 τ=√(r³/GM), 穿越时标 r/v)
+    var b = LAB.bodies, n = b.length, i, j, tau = Infinity;
+    for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {
+      var dx = b[j].x - b[i].x, dy = b[j].y - b[i].y, dz = b[j].z - b[i].z, r2 = dx * dx + dy * dy + dz * dz;
+      var rr = Math.sqrt(r2);
+      var t = Math.sqrt(r2 * rr / (G * (b[i].m + b[j].m)));
+      var dvx = b[j].vx - b[i].vx, dvy = b[j].vy - b[i].vy, dvz = b[j].vz - b[i].vz;
+      var tc = rr / (Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz) || 1e-30);   // 高速掠近也加密
+      if (tc < t) t = tc;
+      if (t < tau) tau = t;
+    }
+    return tau;
+  }
+  function step(dt, G) {
+    if (!LAB.bodies.length) return;
+    var etaA = ((LAB.ord | 0) === 4) ? ADAPT_ETA : ADAPT_ETA6;
+    var remaining = dt, guard = 0;
+    // 自适应 while：每个子步都重新算 τ（近掠时 τ 会急剧变小）；h ≤ η·τ。collide/rocheCheck 每子步都做（否则精度档会改变"是否相撞"）
+    while (remaining > 1e-15 && guard < 20000) {
+      var tau = LAB.bodies.length > 1 ? minTau(G) : Infinity;
+      var h = remaining;
+      if (isFinite(tau) && tau > 0) { var allowed = etaA * tau; if (h > allowed) h = allowed; }
+      if (!(h > 1e-15)) h = remaining;
+      yoshida(LAB.bodies, h, G, LAB.ord);
+      LAB.t += h;
+      collide(G);
+      rocheCheck();
+      remaining -= h;
+      guard++;
+      if (!LAB.bodies.length) break;
+    }
+    LAB.lastSub = guard;
   }
 
   // -------- 预测轨道（未来 N 天，真实 N 体引力；不修改当前状态）-------
@@ -213,19 +254,16 @@
     if (n === 0 || bodyIndex < 0 || !b[bodyIndex]) return null;
     var st = new Array(n), i, k, q;
     for (i = 0; i < n; i++) st[i] = { x: b[i].x, y: b[i].y, z: b[i].z, vx: b[i].vx, vy: b[i].vy, vz: b[i].vz, m: b[i].m };
-    var dt = Math.max(0.25, days / 4000);
-    var steps = Math.max(1, Math.min(60000, Math.round(days / dt)));
+    var pmP = Math.max(1, Math.round(LAB.prec || 1));
+    var dt = Math.min(0.25, Math.max(0.002, LAB.dt / pmP));   // 预测也按精度用更小步长
+    var capSteps = ((LAB.ord | 0) === 6) ? 20000 : 60000;   // 6 阶误差小，60000 步太费；20000 步足够准
+    var steps = Math.max(1, Math.min(capSteps, Math.round(days / dt)));
     dt = days / steps;
-    var sample = Math.max(1, Math.round(steps / 90));
+    var sample = Math.max(1, Math.round(steps / 260));   // 采样更密（原来 90 点）→ 高偏心/高速时预测轨道也平滑
     var pts = [[st[bodyIndex].x, st[bodyIndex].y, st[bodyIndex].z]];
     var G = LAB.G;
     for (q = 1; q <= steps; q++) {
-      for (k = 0; k < 3; k++) {
-        for (i = 0; i < n; i++) { st[i].x += YC[k] * dt * st[i].vx; st[i].y += YC[k] * dt * st[i].vy; st[i].z += YC[k] * dt * st[i].vz; }
-        var a = accel(st, G);
-        for (i = 0; i < n; i++) { st[i].vx += YD[k] * dt * a[0][i]; st[i].vy += YD[k] * dt * a[1][i]; st[i].vz += YD[k] * dt * a[2][i]; }
-      }
-      for (i = 0; i < n; i++) { st[i].x += YC[3] * dt * st[i].vx; st[i].y += YC[3] * dt * st[i].vy; st[i].z += YC[3] * dt * st[i].vz; }
+      yoshida(st, dt, G, LAB.ord);
       if (q % sample === 0 || q === steps) pts.push([st[bodyIndex].x, st[bodyIndex].y, st[bodyIndex].z]);
       // 数值溢出/飞走 → 提前结束
       if (!isFinite(st[bodyIndex].x) || Math.abs(st[bodyIndex].x) > 1e7) break;
@@ -253,9 +291,12 @@
     }
     if (predCache.key === key) return predCache.pts;
     var now = (window.performance && performance.now) ? performance.now() : Date.now();
-    if (predCache.pts && (now - predCache.t) < 80) return predCache.pts;   // 拖动中限流（~12 次/秒）
+    var need = Math.max(80, (predCache.cost || 0) * 4);   // 按上次计算耗时自适应限流（一次 >80ms 时避免逐帧重算卡死）
+    if (predCache.pts && (now - predCache.t) < need) return predCache.pts;
     predCache.key = key; predCache.t = now;
+    var t0p = now;
     predCache.pts = computePrediction(LAB.sel, days);
+    predCache.cost = ((window.performance && performance.now) ? performance.now() : Date.now()) - t0p;
     return predCache.pts;
   }
 
@@ -654,8 +695,10 @@
     if (!LAB.open) return;
     lastT = ts;
     if (LAB.playing) {
-      var n = Math.max(1, Math.round(LAB.speed));
-      for (var i = 0; i < n; i++) step(LAB.dt, LAB.G);
+      var pm = Math.max(1, Math.round(LAB.prec || 1));
+      var n = Math.max(1, Math.round(LAB.speed)) * pm;
+      var hStep = LAB.dt / pm;
+      for (var i = 0; i < n; i++) step(hStep, LAB.G);
       for (var k = 0; k < LAB.bodies.length; k++) {
         var tr = LAB.bodies[k].trail;
         tr.push([LAB.bodies[k].x, LAB.bodies[k].y, LAB.bodies[k].z]);
@@ -673,7 +716,7 @@
     var E = energy(LAB.bodies, LAB.G);
     var dE = Math.abs(E - LAB.E0) / Math.abs(LAB.E0 || 1);
     el.textContent = 't = ' + LAB.t.toFixed(2) + ' 天   ·   能量相对漂移 ' + dE.toExponential(2) +
-      '   ·   dt = ' + LAB.dt + ' 天 × ' + LAB.speed + ' 步/帧   ·   zoom ×' + LAB.zoom.toFixed(1) +
+      '   ·   ' + ((LAB.ord | 0) === 4 ? '4' : '6') + ' 阶 · dt = ' + (LAB.dt / Math.max(1, Math.round(LAB.prec || 1))).toPrecision(3) + ' 天 × ' + (Math.round(LAB.speed) * Math.max(1, Math.round(LAB.prec || 1))) + ' 步/帧（精度 ×' + Math.max(1, Math.round(LAB.prec || 1)) + '）' + (LAB.lastSub > 1 ? ' · 子步 ×' + LAB.lastSub : '') + '   ·   zoom ×' + LAB.zoom.toFixed(1) +
       '   ·   yaw ' + (LAB.yaw * 180 / Math.PI).toFixed(0) + '° pitch ' + (LAB.pitch * 180 / Math.PI).toFixed(0) + '°' +
       (LAB.track !== -1 ? '   ·   跟踪: ' + trackName() : '') + '   ·   ' + (LAB.dim === 2 ? '2D' : '3D') +
       (LAB.galv ? '   ·   绕银河 220 km/s' : '');
@@ -712,7 +755,16 @@
       var hh = '';
       for (var q = 0; q < LAB.bodies.length; q++) {
         var bb = LAB.bodies[q]; if (bb === prim) continue;
-        var p = orbitParams(bb, prim, LAB.G); if (!p) continue;
+        // 参考点用「其余天体的质心」（总质量）—— 双星+行星这类系统相对最大质量天体测会让根数乱跳
+        var rM = 0, rx0 = 0, ry0 = 0, rz0 = 0, rvx0 = 0, rvy0 = 0, rvz0 = 0;
+        for (var q2 = 0; q2 < LAB.bodies.length; q2++) {
+          var o2 = LAB.bodies[q2]; if (o2 === bb) continue;
+          rM += o2.m; rx0 += o2.m * o2.x; ry0 += o2.m * o2.y; rz0 += o2.m * o2.z;
+          rvx0 += o2.m * o2.vx; rvy0 += o2.m * o2.vy; rvz0 += o2.m * o2.vz;
+        }
+        if (!(rM > 0)) continue;
+        var ref = { x: rx0 / rM, y: ry0 / rM, z: rz0 / rM, vx: rvx0 / rM, vy: rvy0 / rM, vz: rvz0 / rM, m: rM };
+        var p = orbitParams(bb, ref, LAB.G); if (!p) continue;
         var s = '<b>' + bb.n + '</b>：';
         if (p.a > 0) s += 'a = ' + p.a.toFixed(3) + ' AU · e = ' + p.e.toFixed(3) + ' · i = ' + p.inc.toFixed(1) + '° · T = ' + (p.T > 365 ? (p.T / 365.25).toFixed(2) + ' 年' : p.T.toFixed(2) + ' 天') + ' · 近 ' + (p.a * (1 - p.e)).toFixed(3) + ' / 远 ' + (p.a * (1 + p.e)).toFixed(3) + ' AU';
         else s += 'a = ' + p.a.toFixed(3) + ' AU（双曲） · e = ' + p.e.toFixed(2) + ' · i = ' + p.inc.toFixed(1) + '°';
@@ -723,7 +775,7 @@
         }
         hh += '<div class="orbitline">' + s + '</div>';
       }
-      ob.innerHTML = hh || '<div class="note">（相对最大质量天体计算：a、e、i、T、近/远点）</div>';
+      ob.innerHTML = hh || '<div class="note">（相对其余天体质心计算：a、e、i、T、近/远点）</div>';
     }
   }
 
@@ -790,6 +842,16 @@
     document.getElementById('lab-play').addEventListener('click', function () { if (!LAB.playing && LAB.t === 0) saveSnap(); LAB.playing = !LAB.playing; syncUI(); });
     document.getElementById('lab-reset').addEventListener('click', function () { initPreset(LAB.key); syncUI(); draw(); });
     document.getElementById('lab-speed').addEventListener('input', function () { LAB.speed = +this.value; updateInfo(); });
+    var precEl = document.getElementById('lab-prec');
+    if (precEl) {
+      LAB.prec = Math.max(1, Math.round(+precEl.value || 1));
+      precEl.addEventListener('change', function () { LAB.prec = Math.max(1, Math.round(+this.value || 1)); predCache.key = ''; updateInfo(); });
+    }
+    var ordEl = document.getElementById('lab-ord');
+    if (ordEl) {
+      LAB.ord = (+ordEl.value === 4) ? 4 : 6;
+      ordEl.addEventListener('change', function () { LAB.ord = (+this.value === 4) ? 4 : 6; predCache.key = ''; updateInfo(); });
+    }
 
     document.getElementById('lab-bodies').addEventListener('change', function (e) {
       var el = e.target;

@@ -580,6 +580,18 @@ body.v-sky #toggles .chip[data-key=orbits], body.v-sky #toggles .chip[data-key=b
         <div class="labrow"><button id="lab-dim" class="chip">切到 2D</button><span style="font-size:11px;color:#8fa5c8">2D = 俯视 · z 全为 0</span></div>
         <label class="labf" id="lab-galv-wrap" style="display:none"><input type="checkbox" id="lab-galv"> 启用太阳系公转速度（绕银河 220 km/s）</label>
         <label class="labf">速度 <input type="range" id="lab-speed" min="1" max="300" value="8"> 步/帧</label>
+        <label class="labf" title="步长细分：每步 dt ÷ 倍数、步数 × 倍数（模拟进度不变）→ 更精确；近掠时还会自动细分子步。">积分精度
+          <select id="lab-prec">
+            <option value="1" selected>标准（×1）</option>
+            <option value="8">高精度（×8）</option>
+            <option value="64">超高精度（×64）</option>
+            <option value="512">极致精度（×512）</option>
+          </select> <span style="font-size:11px;color:#8fa5c8">步长 ÷ 倍数 · 步数 × 倍数</span></label>
+        <label class="labf" title="6 阶 Yoshida（7 次加速度/步）：同计算量比 4 阶准得多；4 阶为旧版可切回">积分阶数
+          <select id="lab-ord">
+            <option value="6" selected>6 阶 Yoshida（默认）</option>
+            <option value="4">4 阶 Yoshida（旧版）</option>
+          </select></label>
         <label class="labf"><input type="checkbox" id="lab-pred-on"> 显示预测轨道 <select id="lab-pred"><option value="365">1 年</option><option value="1095">3 年</option><option value="3650">10 年</option></select> <span style="font-size:11px;color:#8fa5c8">选中天体 · 实时虚线 · 默认关闭</span></label>
         <label class="labf">速度箭头线长比例 <button id="lab-vs-down" class="chip" title="线长比例 ÷1.25（可多次叠加）">−</button> <span id="lab-vs-val">×1.00</span> <button id="lab-vs-up" class="chip" title="线长比例 ×1.25（可多次叠加）">＋</button> <span style="font-size:11px;color:#8fa5c8">每次 ×1.25，可叠加</span></label>
         <label class="labf">自动跟踪 <select id="lab-track"><option value="-1">不跟踪</option><option value="-2">系统质心（质心）</option></select></label>
@@ -590,7 +602,7 @@ body.v-sky #toggles .chip[data-key=orbits], body.v-sky #toggles .chip[data-key=b
         </select></label>
         <h4>天体（点 × 移除）</h4>
         <div id="lab-bodies"></div>
-        <h4>轨道参数（相对最大质量天体）</h4>
+        <h4 title="相对「其余天体的质心」（总质量）计算：各天体互换对称；双星系统里不会因参考星自身晃动而乱跳">轨道参数（相对其余天体质心）</h4>
         <div id="lab-orbits"></div>
         <h4>加一个天体</h4>
         <label class="labf">模型
