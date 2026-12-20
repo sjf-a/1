@@ -46,6 +46,7 @@ put('STARSPEC', 'window.STARSPEC=' + read('prodata/star_spectra.json') + ';');
 put('STARXP', 'window.STARXP=' + read('prodata/star_xp.json') + ';');
 put('GALAXY', read('src/galaxy.js'));
 put('GALLERY', read('src/gallery.js'));
+put('PHENOMENA', read('src/phenomena.js'));
 
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 const out = path.join(root, 'dist', '太阳系模拟器.html');

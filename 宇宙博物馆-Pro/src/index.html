@@ -524,6 +524,33 @@ details.ch-sec[open] > summary { color: #cfe0f5; }
 /* 编年史：目录跳转 / scrollIntoView 时给固定顶栏留出 62px，避免标题被顶栏遮挡 */
 .ch-vol, details.ch-chap, details.ch-sec, .chronentry { scroll-margin-top: 62px; }
 #gallerypage .galcard, #gallerypage .gd-th { scroll-margin-top: 62px; }
+
+/* ===== 天文现象演示 ===== */
+#phenpage { position: fixed; inset: 0; z-index: 300; background: #050912; overflow-y: auto; padding: 60px 20px 40px; box-sizing: border-box; }
+#phenpage[hidden] { display: none; }
+#phenwrap { max-width: 1360px; margin: 0 auto; }
+#phengrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 14px; }
+.pcard { border: 1px solid #22324e; border-radius: 10px; overflow: hidden; background: #08101d; }
+.pcanv { background: #04070f; }
+.pcanv canvas { position: static; left: auto; top: auto; display: block; width: 100%; height: auto; touch-action: auto; }
+.pbody { padding: 10px 14px 12px; }
+.ptop { display: flex; align-items: baseline; gap: 8px; }
+.ptop h3 { margin: 0; font-size: 17px; color: #ffd27a; }
+.ptag { font-size: 10.5px; color: #9fb2c8; border: 1px solid #2a3c5c; border-radius: 8px; padding: 1px 6px; }
+.pdesc { margin: 6px 0 4px; font-size: 12.5px; line-height: 1.75; color: #c9d8ea; }
+.ppts { margin: 2px 0 0; padding-left: 18px; font-size: 11.5px; line-height: 1.7; color: #93a8c8; }
+@media (max-width: 1320px) {
+  #top { gap: 7px; padding: 0 8px; }
+  #top .ibtn.wide { padding: 0 7px; font-size: 12px; }
+  #top .seg button { padding: 6px 8px; font-size: 12px; }
+  .brand { font-size: 14px; }
+  #clock { font-size: 13px; }
+}
+
+.pfact { margin: 6px 0 2px; font-size: 11.5px; color: #8fd3b0; line-height: 1.6; }
+.plinks { margin-top: 5px; display: flex; gap: 12px; }
+.plinks a { font-size: 11px; color: #7fc0ff; text-decoration: none; }
+.plinks a:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -547,6 +574,7 @@ details.ch-sec[open] > summary { color: #cfe0f5; }
     <button id="btn-lab" class="ibtn wide" title="宇宙博物馆 · N体天体系统模拟（自定义天体 + 物理运行）">N体实验</button>
     <button id="btn-chron" class="ibtn wide" title="天文学发展全史：史前—2024 多级目录（6 编 29 章 89 节 314 条）">编年史</button>
     <button id="btn-gallery" class="ibtn wide" title="宇宙画廊：天体高清影像 · 多波段 · 多拍摄方式">宇宙画廊</button>
+    <button id="btn-phen" class="ibtn wide" title="天文现象演示：日食月食 · 月相 · 四季 · 潮汐 · 逆行 · 引力波…">天文现象</button>
     <button id="btn-home" class="ibtn wide" title="回位：回到默认视角（环绕 → 太阳居中；星图 → 默认朝向；从地球看 → 对回太阳）">回位</button>
   </header>
 
@@ -873,6 +901,13 @@ details.ch-sec[open] > summary { color: #cfe0f5; }
     </div>
   </div>
   <div id="galdetail" hidden></div>
+  <div id="phenpage" hidden>
+    <div class="chronbar"><b>宇宙博物馆 · 天文现象演示</b><span id="phen-meta"></span><button id="phen-pause" class="chip">⏸ 暂停动画</button><button id="phen-close" class="ibtn wide">关闭 ✕</button></div>
+    <div id="phenwrap">
+      <div id="phengrid"></div>
+    </div>
+    <p class="chronfoot" id="phenfoot"></p>
+  </div>
   <div id="loading"><div id="loading-text">正在载入星图与 8K 纹理…</div><div class="bar"><i id="loading-bar"></i></div></div>
 </div>
 
@@ -894,6 +929,7 @@ details.ch-sec[open] > summary { color: #cfe0f5; }
 <script>/*__DSOIMG__*/</script>
 <script>/*__GALAXY__*/</script>
 <script>/*__GALLERY__*/</script>
+<script>/*__PHENOMENA__*/</script>
 <script>/*__APP__*/</script>
 <script>/*__LAB__*/</script>
 </body>
