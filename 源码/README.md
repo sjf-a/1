@@ -1,6 +1,6 @@
 # 太阳系模拟器 · 源码
 
-这是《太阳系模拟器》的源码。**成品**（网页版 / Windows / 安卓 / 视频 / 软件介绍）在仓库根目录的 [`模拟器/`](../模拟器)。
+这是《太阳系模拟器》的源码。**成品**（网页版 / Windows / 视频 / 软件介绍）在仓库根目录的 [`模拟器/`](../模拟器)。
 
 网页版是**零依赖**的原生 JS + WebGL，不用任何框架，也不需要联网。
 
@@ -26,7 +26,6 @@
 │  └─ shot.mjs          无头 Chrome 浏览器自动化检查（210 项）+ 截图
 └─ pack/
    ├─ windows/          Windows 版外壳（C# + WebView2，csc 编译）
-   ├─ android/          Android 版（WebView 工程 + 打包脚本）
    └─ icon/             图标
 ```
 
@@ -50,12 +49,10 @@ node test/shot.mjs            # 浏览器 210 项（需要本机有 Chrome；会
 ## 再打包（可选）
 
 - **Windows**：`pack/windows/build.ps1`（Windows PowerShell 5.1，用 .NET Framework 4.8 的 `csc.exe`；WebView2 SDK 会自动缓存下载）
-- **Android**：`pack/android/build.ps1`（需要 JDK 17 + Android SDK build-tools；脚本用到 `pack/android/tools/` 里的 JDK / SDK，这些体积太大没有放进来，需要自己准备）
 
 ## 说明
 
 - 资源是根据公开数据和影像处理得到的（JPL / NASA / JPL-Caltech / USGS / ESA、d3-celestial、Hipparcos 等），处理脚本在 `tools/` 里；下载的约 160 MB 原始素材没有放进来，只带了处理好的 `assets/`。
-- `pack/android/keystore/` 里的签名密钥没有上传；首次构建时 `build.ps1` 会自己生成一个。
 - 扩展阅读：`模拟器/太阳系模拟器-软件介绍.docx`、`模拟器/太阳系模拟器-宣传视频.mp4`。
 
 ## 许可
