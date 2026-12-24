@@ -331,8 +331,8 @@ body.v-sky #toggles .chip[data-key=orbits], body.v-sky #toggles .chip[data-key=b
         </div>
       </div>
       <div id="magblock">
-        <label class="slider">天体放大 <span id="mag-val">×1</span><input id="mag" type="range" min="0" max="3" step="0.01" value="0"></label>
-        <p class="note">“天体放大”只改显示大小，轨道仍按真实比例；有卫星的行星自动限幅。</p>
+        <label class="slider">天体放大 <span id="mag-val">×1</span><input id="mag" type="range" min="0" max="0.7" step="0.001" value="0"></label>
+        <p class="note">“天体放大” 1–5 倍等比放大（太阳也放大）；卫星轨道最多同步放大 1.5 倍，避免卫星被母星吞掉。</p>
       </div>
       <h3>缩放</h3>
       <div class="zoomrow">
@@ -1722,12 +1722,20 @@ function fmtHours(h) { var s = Math.abs(h) >= 72 ? (Math.abs(h) / 24).toFixed(2)
 function computePositions(jd) {
   var P = A.positions(jd), out = {}, id, rot = {};
   for (id in P) out[id] = P[id];
+  // 地月：按 earth 的卫星轨道放大系数拉开（地月质心位置不变）
+  var ke = moonOrbitScale('earth');
+  if (ke !== 1 && P.moon && P.earth) {
+    var mgx = P.moon[0] - P.earth[0], mgy = P.moon[1] - P.earth[1], mgz = P.moon[2] - P.earth[2];
+    var dr = (1 - ke) / 82.30056;                 // 1 − K，乘 EARTH_MOON_RATIO = 1/82.30056
+    out.earth = [P.earth[0] + dr * mgx, P.earth[1] + dr * mgy, P.earth[2] + dr * mgz, P.earth[3]];
+    out.moon = [out.earth[0] + ke * mgx, out.earth[1] + ke * mgy, out.earth[2] + ke * mgz, P.moon[3]];
+  }
   for (id in A.MOON_EL) {
     var par = B[id].parent, r = rot[par] || (rot[par] = A.rotationMatrix(par, jd));
-    var bs = A.equatorBasis(r), loc = A.moonLocal(id, jd), pp = P[par];
-    out[id] = [pp[0] + bs[0] * loc[0] + bs[3] * loc[1] + bs[6] * loc[2],
-               pp[1] + bs[1] * loc[0] + bs[4] * loc[1] + bs[7] * loc[2],
-               pp[2] + bs[2] * loc[0] + bs[5] * loc[1] + bs[8] * loc[2], loc[3]];
+    var bs = A.equatorBasis(r), loc = A.moonLocal(id, jd), pp = P[par], kk = moonOrbitScale(par);
+    out[id] = [pp[0] + kk * (bs[0] * loc[0] + bs[3] * loc[1] + bs[6] * loc[2]),
+               pp[1] + kk * (bs[1] * loc[0] + bs[4] * loc[1] + bs[7] * loc[2]),
+               pp[2] + kk * (bs[2] * loc[0] + bs[5] * loc[1] + bs[8] * loc[2]), loc[3]];
   }
   return out;
 }
@@ -1782,17 +1790,33 @@ function buildEquGrid() {   // 赤道坐标网格：赤纬每 15° 一条圈，�
   gridCount = n / 3;
 }
 
-/* 天体放大倍数：有卫星的行星和卫星本身自动限幅，保证卫星轨道在行星之外 */
-var nearestMoon = {};
-(function () { for (var id in A.MOON_EL) { var par = B[id].parent, a = A.MOON_EL[id][0] / AU; if (!(par in nearestMoon) || a < nearestMoon[par]) nearestMoon[par] = a; } })();
-var magCache = {};
-function magOf(id) {
-  if (magCache[id]) return magCache[id];
-  var b = B[id], cap = Infinity;
-  if (id === 'sun') cap = 1;
-  else if (nearestMoon[id] !== undefined) cap = 0.6 * nearestMoon[id] / (b.radius / AU);
-  else if (b.parent) { var par = B[b.parent], a = (A.MOON_EL[id] ? A.MOON_EL[id][0] : 384400) / AU; cap = 0.6 * Math.max(a - par.radius / AU * magOf(b.parent), 1e-10) / (b.radius / AU); }
-  return (magCache[id] = Math.min(S.mag, cap));
+/* ===== 天体放大（等比）：所有天体按同一倍率 S.mag 放大（不再逐个限幅，金星不会比木星大）。
+   为避免卫星被放大的母星吞掉，卫星轨道（位置 + 轨道线）按每颗行星各自的系数同步放大：
+   最内侧「大卫星（半径 ≥ 100 km）」的轨道 = 母星显示半径的 1.6 倍；没有大卫星时用最内侧卫星 ===== */
+var moonSibs = {};
+(function () {
+  for (var id in A.MOON_EL) (moonSibs[B[id].parent] = moonSibs[B[id].parent] || []).push(id);
+  if (B.moon && B.moon.parent) (moonSibs[B.moon.parent] = moonSibs[B.moon.parent] || []).push('moon');
+})();
+function magOf(id) { return Math.min(5, S.mag); }
+var moonK = { mag: -1, k: {} };
+var MOON_K_MAP = {};   // optional: planet -> moon-orbit scale factor (1-1.5); empty = use formula
+function moonOrbitScale(par) {
+  if (moonK.mag !== S.mag) moonK = { mag: S.mag, k: {} };
+  if (MOON_K_MAP[par] !== undefined) { moonK.k[par] = Math.min(1.5, Math.max(1, MOON_K_MAP[par])); return moonK.k[par]; }
+  if (moonK.k[par] !== undefined) return moonK.k[par];
+  var ids = moonSibs[par] || [], best = Infinity, bestAll = Infinity;
+  for (var i = 0; i < ids.length; i++) {
+    var a = ids[i] === 'moon' ? 384400 / AU : (A.MOON_EL[ids[i]] ? A.MOON_EL[ids[i]][0] / AU : NaN);
+    if (!(a > 0)) continue;
+    if (a < bestAll) bestAll = a;
+    if (B[ids[i]].radius >= 100 && a < best) best = a;
+  }
+  var a1 = best < Infinity ? best : bestAll;
+  var R = B[par].radius / AU * S.mag;
+  var k = (a1 > 0 && isFinite(a1) && R > 0) ? Math.min(1.5, Math.max(1, 1.6 * R / a1)) : 1;
+  moonK.k[par] = k;
+  return k;
 }
 
 /* ================= 星空数据 ================= */
@@ -2301,10 +2325,12 @@ function orbitList() {       // 当前要画的轨道：[{ el, origin, basis, n,
     else if (id === 'moon') {
       var h = 0.02, p1 = A.moonGeocentric(S.jd - h), p2 = A.moonGeocentric(S.jd + h);
       var r = A.moonGeocentric(S.jd), v = [(p2[0] - p1[0]) / (2 * h), (p2[1] - p1[1]) / (2 * h), (p2[2] - p1[2]) / (2 * h)];
-      push(id, osculating(r, v, 8.88769e-10), S.pos.earth, null, 160);
+      var mel = osculating(r, v, 8.88769e-10); mel.a *= moonOrbitScale('earth');
+      push(id, mel, S.pos.earth, null, 160);
     } else if (A.MOON_EL[id]) {
       var par = b.parent;
-      push(id, A.moonElements(id, S.jd), S.pos[par], A.equatorBasis(rotOf(par)), 128);
+      var el = A.moonElements(id, S.jd); el.a *= moonOrbitScale(par);
+      push(id, el, S.pos[par], A.equatorBasis(rotOf(par)), 128);
     }
   }
   return list;
@@ -2743,7 +2769,7 @@ function defaultDist(id) {
   var rad = bodyRadius(id) * (b.ring ? 2.6 : 1);
   return rad * 7.5;
 }
-function minDist(id) { return id === 'sun' ? 0.02 : B[id].comet ? 1e-6 : bodyRadius(id) * 1.3; }
+function minDist(id) { if (B[id].comet) return 1e-6; var R = bodyRadius(id); if (B[id].ring) R = Math.max(R, B[id].ring[1] / AU * magOf(id)); return R / Math.sin(Math.atan(4 * Math.tan(20 * DEG))); }   // zoom-in limit: body (incl. rings) may fill up to 4x the 40-deg view height
 function focusOn(id, fit) {
   if (!B[id]) return;
   S.focusNo = false;
@@ -3328,7 +3354,7 @@ function bindUI() {
       if (el.showPicker) { try { el.showPicker(); } catch (_) { /* 浏览器不允许时忽略 */ } }
     });
   });
-  $('mag').addEventListener('input', function () { S.mag = Math.pow(10, parseFloat(this.value)); magCache = {}; $('mag-val').textContent = '×' + (S.mag < 10 ? S.mag.toFixed(1) : Math.round(S.mag)); });
+  $('mag').addEventListener('input', function () { S.mag = Math.min(5, Math.pow(10, parseFloat(this.value))); $('mag-val').textContent = '×' + (S.mag < 10 ? S.mag.toFixed(1) : Math.round(S.mag)); });
   window.addEventListener('resize', resize);
   window.addEventListener('keydown', function (e) {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
@@ -3636,7 +3662,7 @@ if (R) {
   R.setLines(lineDirs, lineDirs.length / 3);
   R.setEcliptic(eclDirs, 181);
 }
-window.__sim = { S: S, orbit: orbit, earthCam: earthCam, skyCam: skyCam, cam: cam, focusOn: focusOn, select: select, setView: setView, project: project, pick: pick, panels: panels, setPanel: setPanel, toggleAllPanels: toggleAllPanels,
+window.__sim = { S: S, B: B, A: A, magOf: magOf, bodyRadius: bodyRadius, moonOrbitScale: moonOrbitScale, orbit: orbit, earthCam: earthCam, skyCam: skyCam, cam: cam, focusOn: focusOn, select: select, setView: setView, project: project, pick: pick, panels: panels, setPanel: setPanel, toggleAllPanels: toggleAllPanels,
   zoomAt: zoomAt, zoomBy: zoomBy, zoomToBody: zoomToBody, displayRadius: displayRadius, minDist: minDist, orbitGapPx: orbitGapPx, orbitGapInfo: orbitGapInfo,
   tzOffset: tzOffset, tzAutoOffset: tzAutoOffset, refreshTZUI: refreshTZUI,
   updateCamera: updateCamera, projectDir: projectDir, screenRay: screenRay,
