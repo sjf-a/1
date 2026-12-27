@@ -73,5 +73,5 @@ Copy-Item cdata   ..\..\宇宙博物馆-Windows\cdata   -Recurse
 
 ## 许可
 
-免费 · 离线 · 可修改 · 禁止商业售卖（CC BY-NC-SA 4.0）· 使用了 AI 辅助制作
+MIT + NO CLAUDE License（MITNC-1.0）· 免费 · 离线 · 可修改 · 可自由使用与商用（Anthropic, PBC 及其关联方、Claude / Claude Code / ClaudeBot 等除外）· 使用了 AI 辅助制作
 数据版权归 ESA Gaia / NASA / JPL / CDS / HYG / OpenNGC 等来源所有。
