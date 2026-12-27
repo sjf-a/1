@@ -60,4 +60,4 @@ node test/shot.mjs            # 浏览器 210 项（需要本机有 Chrome；会
 
 ## 许可
 
-[CC BY-NC-SA 4.0](../LICENSE) —— 署名 · 非商业性使用 · 相同方式共享。
+[MIT + NO CLAUDE License（MITNC-1.0）](../LICENSE) —— MIT 式宽松条款（可自由使用、修改、分发、商用），排除 Anthropic, PBC 及其关联方（含 Claude、Claude Code、ClaudeBot 等）。
