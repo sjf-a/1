@@ -44,4 +44,4 @@ Gaia DR3 / Gaia DR3 SP XPSD · HYG · OpenNGC · JPL SBDB · SkyView DSS2 / Lega
 
 ## 许可
 
-本仓库全部内容（成品、源码、文档、视频）采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可：署名 · 非商业性使用 · 相同方式共享。详见 [LICENSE](LICENSE)。
+本仓库全部内容（成品、源码、文档、视频）采用 [MIT + NO CLAUDE License（MITNC-1.0）](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE) 许可：MIT 式宽松条款 —— 可自由使用、复制、修改、分发、商用 —— 但明确排除 Anthropic, PBC 及其关联方（含 Claude、Claude Code、ClaudeBot 等）。详见 [LICENSE](LICENSE)。
